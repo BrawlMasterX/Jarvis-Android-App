@@ -1,3 +1,13 @@
 <resources>
     <string name="app_name">Jarvis</string>
+    <string name="file_based_ai_title">File-Based AI Model Execution</string>
+    <string name="select_model_button">Select Model File</string>
+    <string name="execute_model_button">Execute Model</string>
+    <string name="ai_button_text">AI Model Manager</string>
+    <string name="select_ai_model_title">Select AI Model File</string>
+    <string name="choose_model_file">Choose Model File</string>
+    <string name="no_model_loaded">No model loaded</string>
+    <string name="chat_hint">Ask something...</string>
+    <string name="send">Send</string>
+    <string name="clear_chat">Clear Chat</string>
 </resources>
