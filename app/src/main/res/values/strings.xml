@@ -10,4 +10,13 @@
     <string name="chat_hint">Ask something...</string>
     <string name="send">Send</string>
     <string name="clear_chat">Clear Chat</string>
+
+    <!-- Chat & Status Strings -->
+    <string name="model_status_active">🤖 Aktives Modell: %1$s</string>
+    <string name="model_status_none">ℹ️ Kein Modell gewählt (Simulations-Modus)</string>
+    <string name="loading_text">Lade Modell...</string>
+    <string name="chat_input_hint">Nachricht schreiben...</string>
+    <string name="btn_select_model">Modell</string>
+    <string name="btn_clear_chat">Löschen</string>
+    <string name="error_message">Fehler: %1$s</string>
 </resources>

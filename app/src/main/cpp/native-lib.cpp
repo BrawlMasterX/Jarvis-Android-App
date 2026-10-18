@@ -209,7 +209,7 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
     if (callback == nullptr) return;
 
     jclass callbackClass = env->GetObjectClass(callback);
-    jmethodID onTokenMethod = env->GetMethodID(callbackClass, "onToken", "(Ljava/lang/String;)V");
+    jmethodID onTokenMethod = env->GetMethodID(callbackClass, "onToken", "(Ljava/lang/Object;)V");
     jmethodID onCompleteMethod = env->GetMethodID(callbackClass, "onComplete", "()V");
     jmethodID onErrorMethod = env->GetMethodID(callbackClass, "onError", "(Ljava/lang/String;)V");
 
@@ -346,10 +346,10 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
         char piece[256];
         int n_piece = llama_token_to_piece(vocab, id, piece, sizeof(piece), 0, true);
         if (n_piece > 0) {
-            std::string pieceStr(piece, n_piece);
-            jstring jpiece = env->NewStringUTF(pieceStr.c_str());
-            env->CallVoidMethod(callback, onTokenMethod, jpiece);
-            env->DeleteLocalRef(jpiece);
+            jbyteArray jbyteArray = env->NewByteArray(n_piece);
+            env->SetByteArrayRegion(jbyteArray, 0, n_piece, reinterpret_cast<const jbyte*>(piece));
+            env->CallVoidMethod(callback, onTokenMethod, jbyteArray);
+            env->DeleteLocalRef(jbyteArray);
             generated_count++;
         }
 

@@ -10,9 +10,12 @@ import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.floatingactionbutton.FloatingActionButton
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -50,7 +53,20 @@ class ModelLibraryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContentView(R.layout.activity_model_library)
+
+        val mainView = findViewById<View>(R.id.main)
+        ViewCompat.setOnApplyWindowInsetsListener(mainView) { v, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(
+                systemBars.left,
+                systemBars.top,
+                systemBars.right,
+                systemBars.bottom
+            )
+            insets
+        }
 
         modelManager = ModelManager(this)
         recyclerView = findViewById(R.id.modelRecyclerView)
@@ -109,24 +125,33 @@ class ModelLibraryActivity : AppCompatActivity() {
         }
 
         override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            val path = paths[position]
-            val file = File(path)
-            holder.nameText.text = file.name.substringBeforeLast(".")
+            val isSimulation = position == 0
+            val path = if (isSimulation) "" else paths[position - 1]
+            val file = if (isSimulation) File("") else File(path)
             
-            // Löschen-Button ist jetzt immer sichtbar
-            holder.deleteBtn.visibility = View.VISIBLE
-            holder.deleteBtn.setOnClickListener { onActionClick(path) }
+            if (isSimulation) {
+                holder.nameText.text = "Simulation (Prototyp)"
+                holder.deleteBtn.visibility = View.GONE
+            } else {
+                holder.nameText.text = file.name.substringBeforeLast(".")
+                holder.deleteBtn.visibility = View.VISIBLE
+                holder.deleteBtn.setOnClickListener { onActionClick(path) }
+            }
 
             holder.itemView.setOnClickListener {
-                // Klick auf das Item wählt das Modell aus
                 val resultIntent = Intent().apply {
-                    putExtra("SELECTED_MODEL_PATH", path)
+                    if (isSimulation) {
+                        putExtra("SELECT_SIMULATION", true)
+                    } else {
+                        putExtra("SELECTED_MODEL_PATH", path)
+                    }
                 }
                 setResult(RESULT_OK, resultIntent)
                 finish()
             }
         }
 
-        override fun getItemCount() = paths.size
+        override fun getItemCount() = paths.size + 1
+
     }
 }

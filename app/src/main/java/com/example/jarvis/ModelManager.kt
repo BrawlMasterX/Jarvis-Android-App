@@ -139,6 +139,22 @@ class ModelManager(private val context: Context) {
         }
     }
 
+    fun switchToSimulation() {
+        managerScope.launch {
+            _isLoading.value = true
+            try {
+                localModelPath = null
+                chatEngine = SimulatedChatEngine()
+                resetInactivityTimer()
+                Log.d(TAG, "Switched to Simulation mode")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to switch to simulation mode", e)
+            } finally {
+                _isLoading.value = false
+            }
+        }
+    }
+
     private fun resetInactivityTimer() {
         inactivityJob?.cancel()
         inactivityJob = managerScope.launch {

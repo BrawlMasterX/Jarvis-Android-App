@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 
 interface TokenCallback {
-    fun onToken(token: String)
+    fun onToken(token: Any)
     fun onComplete()
     fun onError(error: String)
 }
@@ -36,8 +36,13 @@ class LlamaCppChatEngine(private val modelPath: String) : ChatEngine {
 
     override fun generateResponseStream(prompt: String): Flow<String> = callbackFlow {
         val callback = object : TokenCallback {
-            override fun onToken(token: String) {
-                trySend(token)
+            override fun onToken(token: Any) {
+                val decoded = when (token) {
+                    is String -> token
+                    is ByteArray -> String(token, Charsets.UTF_8)
+                    else -> ""
+                }
+                trySend(decoded)
             }
 
             override fun onComplete() {

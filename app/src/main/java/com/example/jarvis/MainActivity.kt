@@ -1,21 +1,21 @@
 package com.example.jarvis
 
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.widget.*
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
@@ -25,15 +25,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chatEditText: EditText
     private lateinit var modelStatusText: TextView
     private lateinit var loadingOverlay: View
+    private lateinit var sendButton: ImageButton
     private val chatHistory = mutableListOf<ChatMessage>()
 
     private val modelSelectionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK && result.data != null) {
             val modelPath = result.data?.getStringExtra("SELECTED_MODEL_PATH")
-            if (modelPath != null) {
+            val selectSimulation = result.data?.getBooleanExtra("SELECT_SIMULATION", false) ?: false
+            
+            if (selectSimulation) {
+                modelManager.switchToSimulation()
+            } else if (modelPath != null) {
                 modelManager.switchModel(modelPath)
-                updateModelStatus()
             }
+            updateModelStatus()
         }
     }
 
@@ -45,7 +50,14 @@ class MainActivity : AppCompatActivity() {
         val mainView = findViewById<View>(R.id.main)
         ViewCompat.setOnApplyWindowInsetsListener(mainView) { v, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            
+            v.setPadding(
+                systemBars.left,
+                systemBars.top,
+                systemBars.right,
+                maxOf(systemBars.bottom, ime.bottom)
+            )
             insets
         }
 
@@ -55,9 +67,14 @@ class MainActivity : AppCompatActivity() {
         modelStatusText = findViewById(R.id.modelStatusText)
         loadingOverlay = findViewById(R.id.loadingOverlay)
         
-        val selectModelButton = findViewById<Button>(R.id.selectModelButton)
         val clearChatButton = findViewById<Button>(R.id.clearChatButton)
-        val sendButton = findViewById<Button>(R.id.sendButton)
+        sendButton = findViewById<ImageButton>(R.id.sendButton)
+
+        // Model selection via status text click
+        modelStatusText.setOnClickListener {
+            val intent = Intent(this, ModelLibraryActivity::class.java)
+            modelSelectionLauncher.launch(intent)
+        }
 
         // Setup RecyclerView
         chatAdapter = ChatAdapter(chatHistory)
@@ -74,11 +91,6 @@ class MainActivity : AppCompatActivity() {
         // Restore model status display
         updateModelStatus()
 
-        selectModelButton.setOnClickListener {
-            val intent = Intent(this, ModelLibraryActivity::class.java)
-            modelSelectionLauncher.launch(intent)
-        }
-
         clearChatButton.setOnClickListener {
             chatHistory.clear()
             chatAdapter.notifyDataSetChanged()
@@ -87,6 +99,17 @@ class MainActivity : AppCompatActivity() {
 
         sendButton.setOnClickListener {
             sendMessage()
+        }
+
+        // Handle Enter key for sending message
+        chatEditText.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND ||
+                actionId == EditorInfo.IME_ACTION_DONE) {
+                sendMessage()
+                true
+            } else {
+                false
+            }
         }
     }
 
@@ -97,12 +120,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateModelStatus() {
         val modelName = modelManager.getLocalModelName()
+        val statusColor = ContextCompat.getColor(this, R.color.jarvis_primary)
+        
         if (modelName != null) {
-            modelStatusText.text = "🤖 Aktives Modell: $modelName"
-            modelStatusText.setTextColor(Color.parseColor("#1B5E20")) // Dark green
+            modelStatusText.text = getString(R.string.model_status_active, modelName)
+            modelStatusText.setTextColor(statusColor)
         } else {
-            modelStatusText.text = "ℹ️ Kein Modell gewählt (Simulations-Modus)"
-            modelStatusText.setTextColor(Color.parseColor("#E65100")) // Orange
+            modelStatusText.text = getString(R.string.model_status_none)
+            modelStatusText.setTextColor(statusColor)
         }
     }
 
@@ -113,6 +138,7 @@ class MainActivity : AppCompatActivity() {
         // User Message
         chatHistory.add(ChatMessage(text = text, isUser = true, senderName = "Du"))
         chatAdapter.notifyItemInserted(chatHistory.size - 1)
+        chatRecyclerView.scrollToPosition(chatHistory.size - 1)
 
         chatEditText.text.clear()
 
@@ -134,13 +160,22 @@ class MainActivity : AppCompatActivity() {
                     chatRecyclerView.scrollToPosition(aiMessageIndex)
                 }
             } catch (e: Exception) {
+                val errorText = getString(R.string.error_message, e.message ?: "Unknown error")
                 if (aiMessage.text.isEmpty()) {
-                    aiMessage.text = "Fehler: ${e.message}"
+                    aiMessage.text = errorText
                 } else {
-                    aiMessage.text += "\n[Fehler: ${e.message}]"
+                    aiMessage.text += "\n[$errorText]"
                 }
                 chatAdapter.notifyItemChanged(aiMessageIndex)
             }
         }
+    }
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_ENTER && event?.action == android.view.KeyEvent.ACTION_DOWN) {
+            sendMessage()
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 }
