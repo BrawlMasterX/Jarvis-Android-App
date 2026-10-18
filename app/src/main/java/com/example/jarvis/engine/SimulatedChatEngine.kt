@@ -1,17 +1,20 @@
 package com.example.jarvis.engine
 
+import com.example.jarvis.ChatMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
 class SimulatedChatEngine : ChatEngine {
-    override suspend fun generateResponse(prompt: String): String {
+    override suspend fun generateResponse(messages: List<ChatMessage>): String {
         delay(1000)
-        return "AI Response to: \"$prompt\" (Simuliert)"
+        val lastUserMessage = messages.lastOrNull { it.isUser }?.text ?: "nothing"
+        return "AI Response to: \"$lastUserMessage\" (Simuliert)"
     }
 
-    override fun generateResponseStream(prompt: String): Flow<String> = flow {
-        val fullResponse = "AI Response to: \"$prompt\" (Simuliert)"
+    override fun generateResponseStream(messages: List<ChatMessage>): Flow<String> = flow {
+        val lastUserMessage = messages.lastOrNull { it.isUser }?.text ?: "nothing"
+        val fullResponse = "AI Response to: \"$lastUserMessage\" (Simuliert)"
         for (word in fullResponse.split(" ")) {
             delay(100)
             emit("$word ")

@@ -207,19 +207,19 @@ class ModelManager(private val context: Context) {
         }
     }
     
-    suspend fun chat(prompt: String): String {
+    suspend fun chat(messages: List<ChatMessage>): String {
         resetInactivityTimer()
         return try {
-            chatEngine.generateResponse(prompt)
+            chatEngine.generateResponse(messages)
         } catch (e: Exception) {
             Log.e(TAG, "Error during chat", e)
             "Error: ${e.message}"
         }
     }
 
-    fun chatStream(prompt: String): Flow<String> {
+    fun chatStream(messages: List<ChatMessage>): Flow<String> {
         resetInactivityTimer()
-        return chatEngine.generateResponseStream(prompt)
+        return chatEngine.generateResponseStream(messages)
     }
 
     fun validateModelFile(uri: Uri): Boolean {

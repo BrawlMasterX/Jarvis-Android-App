@@ -1,8 +1,9 @@
 package com.example.jarvis.engine
 
+import com.example.jarvis.ChatMessage
 import kotlinx.coroutines.flow.Flow
 
 interface ChatEngine {
-    suspend fun generateResponse(prompt: String): String
-    fun generateResponseStream(prompt: String): Flow<String>
+    suspend fun generateResponse(messages: List<ChatMessage>): String
+    fun generateResponseStream(messages: List<ChatMessage>): Flow<String>
 }

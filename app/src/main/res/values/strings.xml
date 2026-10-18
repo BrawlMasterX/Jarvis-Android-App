@@ -1,22 +1,13 @@
 <resources>
     <string name="app_name">Jarvis</string>
-    <string name="file_based_ai_title">File-Based AI Model Execution</string>
-    <string name="select_model_button">Select Model File</string>
-    <string name="execute_model_button">Execute Model</string>
-    <string name="ai_button_text">AI Model Manager</string>
-    <string name="select_ai_model_title">Select AI Model File</string>
-    <string name="choose_model_file">Choose Model File</string>
-    <string name="no_model_loaded">No model loaded</string>
-    <string name="chat_hint">Ask something...</string>
-    <string name="send">Send</string>
-    <string name="clear_chat">Clear Chat</string>
-
-    <!-- Chat & Status Strings -->
-    <string name="model_status_active">🤖 Aktives Modell: %1$s</string>
-    <string name="model_status_none">ℹ️ Kein Modell gewählt (Simulations-Modus)</string>
-    <string name="loading_text">Lade Modell...</string>
-    <string name="chat_input_hint">Nachricht schreiben...</string>
-    <string name="btn_select_model">Modell</string>
-    <string name="btn_clear_chat">Löschen</string>
+    <string name="model_status_none">Kein Modell geladen</string>
+    <string name="model_status_active">Modell aktiv: %1$s</string>
     <string name="error_message">Fehler: %1$s</string>
+    <string name="btn_clear_chat">Chat leeren</string>
+    <string name="new_chat_button">Neuer Chat</string>
+    <string name="chat_input_hint">Nachricht schreiben...</string>
+    <string name="loading_text">Lädt...</string>
+    <string name="chat_icon">Chat Icon</string>
+    <string name="chat_session_title">Chat</string>
+    <string name="delete_chat">Chat löschen</string>
 </resources>

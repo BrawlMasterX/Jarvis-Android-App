@@ -1,6 +1,7 @@
 package com.example.jarvis.engine
 
 import android.util.Log
+import com.example.jarvis.ChatMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -25,8 +26,9 @@ class LlamaCppChatEngine(private val modelPath: String) : ChatEngine {
         Log.d(TAG, "Initializing LlamaCppChatEngine with model path: $modelPath")
     }
 
-    override suspend fun generateResponse(prompt: String): String = withContext(Dispatchers.IO) {
+    override suspend fun generateResponse(messages: List<ChatMessage>): String = withContext(Dispatchers.IO) {
         try {
+            val prompt = constructPrompt(messages)
             nativeChat(modelPath, prompt)
         } catch (e: Exception) {
             Log.e(TAG, "Error during native chat", e)
@@ -34,7 +36,8 @@ class LlamaCppChatEngine(private val modelPath: String) : ChatEngine {
         }
     }
 
-    override fun generateResponseStream(prompt: String): Flow<String> = callbackFlow {
+    override fun generateResponseStream(messages: List<ChatMessage>): Flow<String> = callbackFlow {
+        val prompt = constructPrompt(messages)
         val callback = object : TokenCallback {
             override fun onToken(token: Any) {
                 val decoded = when (token) {
@@ -64,6 +67,12 @@ class LlamaCppChatEngine(private val modelPath: String) : ChatEngine {
             // Cleanup on cancellation
         }
     }.flowOn(Dispatchers.IO)
+
+    private fun constructPrompt(messages: List<ChatMessage>): String {
+        return messages.joinToString("\n") { msg ->
+            if (msg.isUser) "User: ${msg.text}" else "${msg.senderName}: ${msg.text}"
+        }
+    }
 
     private external fun nativeChat(modelPath: String, prompt: String): String
     private external fun nativeChatStream(modelPath: String, prompt: String, callback: TokenCallback)

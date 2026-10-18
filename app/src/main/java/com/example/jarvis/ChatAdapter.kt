@@ -1,33 +1,49 @@
 package com.example.jarvis
 
-import android.graphics.Color
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
-class ChatAdapter(private val messages: List<ChatMessage>) : RecyclerView.Adapter<ChatAdapter.ChatViewHolder>() {
-    
-    class ChatViewHolder(view: View) : RecyclerView.ViewHolder(view) {
-        val messageText: TextView = view.findViewById(android.R.id.text1)
+class ChatAdapter(private val messages: List<ChatMessage>) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+    companion object {
+        private const val VIEW_TYPE_USER = 1
+        private const val VIEW_TYPE_AI = 2
     }
-    
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChatViewHolder {
-        val view = LayoutInflater.from(parent.context)
-            .inflate(android.R.layout.simple_list_item_1, parent, false)
-        return ChatViewHolder(view)
+
+    class UserViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        val messageText: TextView = view.findViewById(R.id.textUserMessage)
     }
-    
-    override fun onBindViewHolder(holder: ChatViewHolder, position: Int) {
-        val message = messages[position]
-        holder.messageText.text = "${message.senderName}:\n${message.text}"
-        if (message.isUser) {
-            holder.messageText.setTextColor(Color.parseColor("#0D47A1")) // Dark blue for user
+
+    class AiViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        val messageText: TextView = view.findViewById(R.id.textAiMessage)
+    }
+
+    override fun getItemViewType(position: Int): Int {
+        return if (messages[position].isUser) VIEW_TYPE_USER else VIEW_TYPE_AI
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val inflater = LayoutInflater.from(parent.context)
+        return if (viewType == VIEW_TYPE_USER) {
+            val view = inflater.inflate(R.layout.item_chat_user, parent, false)
+            UserViewHolder(view)
         } else {
-            holder.messageText.setTextColor(Color.parseColor("#1B5E20")) // Dark green for AI
+            val view = inflater.inflate(R.layout.item_chat_ai, parent, false)
+            AiViewHolder(view)
         }
     }
-    
+
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        val message = messages[position]
+        if (holder is UserViewHolder) {
+            holder.messageText.text = message.text
+        } else if (holder is AiViewHolder) {
+            holder.messageText.text = message.text
+        }
+    }
+
     override fun getItemCount(): Int = messages.size
 }
