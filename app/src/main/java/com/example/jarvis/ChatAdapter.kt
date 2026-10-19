@@ -6,7 +6,13 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
-class ChatAdapter(private val messages: List<ChatMessage>) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+class ChatAdapter(private var messages: List<ChatMessage>) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+    fun updateMessages(newMessages: List<ChatMessage>) {
+        this.messages = newMessages
+        notifyDataSetChanged()
+    }
+
 
     companion object {
         private const val VIEW_TYPE_USER = 1

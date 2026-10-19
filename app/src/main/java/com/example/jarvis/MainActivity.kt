@@ -1,305 +1,396 @@
 package com.example.jarvis
 
+import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import android.view.View
-import android.view.inputmethod.EditorInfo
-import android.widget.*
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.ActionBarDrawerToggle
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.drawerlayout.widget.DrawerLayout
-import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.navigation.NavigationView
-import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
+import androidx.hilt.navigation.compose.hiltViewModel
 
-class MainActivity : AppCompatActivity() {
-
-    private lateinit var modelManager: ModelManager
-    private lateinit var sessionManager: SessionManager
-    
-    private lateinit var drawerLayout: DrawerLayout
-    private lateinit var sessionRecyclerView: RecyclerView
-    private lateinit var sessionAdapter: SessionAdapter
-    
-    private lateinit var chatRecyclerView: RecyclerView
-    private lateinit var chatAdapter: ChatAdapter
-    private lateinit var chatEditText: EditText
-    private lateinit var modelStatusText: TextView
-    private lateinit var loadingOverlay: View
-    private lateinit var sendButton: ImageButton
-    private lateinit var menuButton: ImageButton
-    private lateinit var drawerNewChatButton: Button
-    private lateinit var newChatButton: ImageButton
-    
-    private var activeSession: ChatSession? = null
-    private val chatHistory = mutableListOf<ChatMessage>()
-
-    private val modelSelectionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK && result.data != null) {
-            val modelPath = result.data?.getStringExtra("SELECTED_MODEL_PATH")
-            val selectSimulation = result.data?.getBooleanExtra("SELECT_SIMULATION", false) ?: false
-            
-            if (selectSimulation) {
-                modelManager.switchToSimulation()
-            } else if (modelPath != null) {
-                modelManager.switchModel(modelPath)
-            }
-            updateModelStatus()
-        }
-    }
+@AndroidEntryPoint
+class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContentView(R.layout.activity_main)
-        
-        // Initialize Managers
-        modelManager = ModelManager(this)
-        sessionManager = SessionManager(this)
-
-        // Initialize Views
-        drawerLayout = findViewById(R.id.drawerLayout)
-        sessionRecyclerView = findViewById(R.id.sessionRecyclerView)
-        chatRecyclerView = findViewById(R.id.chatRecyclerView)
-        chatEditText = findViewById(R.id.chatEditText)
-        modelStatusText = findViewById(R.id.modelStatusText)
-        loadingOverlay = findViewById(R.id.loadingOverlay)
-        sendButton = findViewById(R.id.sendButton)
-        menuButton = findViewById(R.id.menuButton)
-        drawerNewChatButton = findViewById(R.id.drawerNewChatButton)
-        newChatButton = findViewById(R.id.newChatButton)
-
-        val mainView = findViewById<View>(R.id.main) ?: drawerLayout
-        ViewCompat.setOnApplyWindowInsetsListener(mainView) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, maxOf(systemBars.bottom, ime.bottom))
-            insets
-        }
-
-        // Setup Drawer & Sidebar
-        setupDrawer()
-
-        // Model selection
-        modelStatusText.setOnClickListener {
-            val intent = Intent(this, ModelLibraryActivity::class.java)
-            modelSelectionLauncher.launch(intent)
-        }
-
-        newChatButton.setOnClickListener {
-            createNewChat()
-            drawerLayout.closeDrawers()
-        }
-
-
-        // Setup Chat RecyclerView
-        chatAdapter = ChatAdapter(chatHistory)
-        chatRecyclerView.layoutManager = LinearLayoutManager(this).apply {
-            stackFromEnd = true
-        }
-        chatRecyclerView.adapter = chatAdapter
-
-        // Observe loading state
-        lifecycleScope.launch {
-            modelManager.isLoading.collectLatest { isLoading ->
-                loadingOverlay.visibility = if (isLoading) View.VISIBLE else View.GONE
+        setContent {
+            JarvisTheme {
+                MainScreen()
             }
         }
+    }
+}
 
-        updateModelStatus()
-        loadInitialSession()
+@Composable
+fun JarvisTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Color(0xFF00F2FF),         // Bright Electric Cyan / Cool Blue
+            onPrimary = Color(0xFF001014),
+            primaryContainer = Color(0xFF00B8D4),
+            onPrimaryContainer = Color(0xFFFFFFFF),
+            secondary = Color(0xFF00F2FF),
+            onSecondary = Color(0xFF001014),
+            background = Color(0xFF1C1C1E),        // Jarvis Deep Space Background
+            onBackground = Color(0xFFE0F7FA),    // Jarvis Main Text Cyan-White
+            surface = Color(0xFF10141D),           // Jarvis Dark Surface
+            onSurface = Color(0xFFE0F7FA),
+            surfaceVariant = Color(0xFF1C232E),  // Jarvis Surface Variant for AI bubbles
+            onSurfaceVariant = Color(0xFF78909C), // Jarvis Secondary Text
+            error = Color(0xFFFF5252)
+        ),
+        content = content
+    )
+}
 
-        sendButton.setOnClickListener {
-            sendMessage()
-        }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainScreen(
+    chatViewModel: ChatViewModel = hiltViewModel(),
+    sessionViewModel: SessionViewModel = hiltViewModel()
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
 
-        chatEditText.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
-                sendMessage()
-                true
-            } else false
+    val uiState by chatViewModel.uiState.collectAsState()
+    val sessions by sessionViewModel.sessions.collectAsState()
+    val modelName by chatViewModel.modelName.collectAsState()
+
+    var textInput by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    val modelSelectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val modelPath = result.data?.getStringExtra("SELECTED_MODEL_PATH")
+            val selectSimulation = result.data?.getBooleanExtra("SELECT_SIMULATION", false) ?: false
+            if (selectSimulation) {
+                chatViewModel.switchToSimulation()
+            } else if (modelPath != null) {
+                chatViewModel.switchModel(modelPath)
+            }
         }
     }
 
-    private fun setupDrawer() {
-        val toggle = ActionBarDrawerToggle(
-            this,
-            drawerLayout,
-            R.string.app_name,
-            R.string.app_name
+    // Auto scroll to bottom on new messages or updates
+    LaunchedEffect(uiState.chatHistory.size, uiState.chatHistory.lastOrNull()?.text) {
+        if (uiState.chatHistory.isNotEmpty()) {
+            listState.animateScrollToItem(uiState.chatHistory.size - 1)
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                modifier = Modifier
+                    .width(300.dp)
+                    .background(MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = "JARVIS Chats",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = {
+                            keyboardController?.hide()
+                            chatViewModel.createNewChat()
+                            scope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Neuer Chat", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(sessions) { session ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (session.id == uiState.activeSession?.id)
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                                        else
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    )
+                                    .clickable {
+                                        keyboardController?.hide()
+                                        chatViewModel.loadSession(session)
+                                        scope.launch { drawerState.close() }
+                                    }
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = session.title,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    color = if (session.id == uiState.activeSession?.id)
+                                        MaterialTheme.colorScheme.primary
+                                    else
+                                        MaterialTheme.colorScheme.onSurface
+                                )
+                                IconButton(onClick = {
+                                    sessionViewModel.deleteSession(session.id)
+                                }) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Löschen",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        val displayName = if (modelName != null) "KI: $modelName" else "Simulations-Modus"
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                .clickable {
+                                    keyboardController?.hide()
+                                    val intent = Intent(context, ModelLibraryActivity::class.java)
+                                    modelSelectionLauncher.launch(intent)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = displayName,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = {
+                            keyboardController?.hide()
+                            scope.launch { drawerState.open() }
+                        }) {
+                            Icon(Icons.Default.Menu, contentDescription = "Menü", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            keyboardController?.hide()
+                            chatViewModel.createNewChat()
+                        }) {
+                            Icon(Icons.Default.Add, contentDescription = "Neuer Chat", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                )
+            }
+        ) { paddingValues ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .imePadding()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                if (uiState.isLoading) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                }
+
+                // Chat message list
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(vertical = 16.dp)
+                ) {
+                    items(
+                        items = uiState.chatHistory,
+                        key = { it.id }
+                    ) { message ->
+                        MessageBubble(message = message)
+                    }
+                }
+
+                // Input bar
+                Surface(
+                    tonalElevation = 0.dp,
+                    color = Color.Transparent, // Hintergrund komplett transparent machen
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                color = MaterialTheme.colorScheme.surfaceVariant, // Dunkler Anthrazit-Hintergrund für die Leiste
+                                shape = RoundedCornerShape(28.dp)
+                            )
+                            .padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = textInput,
+                            onValueChange = { textInput = it },
+                            placeholder = {
+                                Text(
+                                    "Nachricht an JARVIS schreiben...",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 50.dp, max = 150.dp),
+                            shape = RoundedCornerShape(24.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent, // Kein doppelter Rahmen
+                                unfocusedBorderColor = Color.Transparent,
+                                disabledBorderColor = Color.Transparent,
+                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent
+                            )
+                        )
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        IconButton(
+                            onClick = {
+                                if (textInput.isNotBlank()) {
+                                    chatViewModel.sendMessage(textInput) {
+                                        sessionViewModel.refreshSessionList()
+                                    }
+                                    textInput = ""
+                                }
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(22.dp))
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Senden",
+                                tint = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MessageBubble(message: ChatMessage) {
+    val isUser = message.isUser
+    val alignment = if (isUser) Alignment.End else Alignment.Start
+    val bubbleColor = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+    val textColor = if (isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = alignment
+    ) {
+        Text(
+            text = message.senderName,
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 2.dp, start = 4.dp, end = 4.dp)
         )
-        drawerLayout.addDrawerListener(toggle)
-        toggle.syncState()
-
-        menuButton.setOnClickListener {
-            if (drawerLayout.isDrawerOpen(androidx.core.view.GravityCompat.START)) {
-                drawerLayout.closeDrawer(androidx.core.view.GravityCompat.START)
-            } else {
-                drawerLayout.openDrawer(androidx.core.view.GravityCompat.START)
-            }
+        Box(
+            modifier = Modifier
+                .widthIn(max = 280.dp)
+                .clip(
+                    RoundedCornerShape(
+                        topStart = 16.dp,
+                        topEnd = 16.dp,
+                        bottomStart = if (isUser) 16.dp else 4.dp,
+                        bottomEnd = if (isUser) 4.dp else 16.dp
+                    )
+                )
+                .background(bubbleColor)
+                .padding(12.dp)
+        ) {
+            Text(
+                text = message.text,
+                color = textColor,
+                fontSize = 15.sp
+            )
         }
-
-        drawerLayout.addDrawerListener(object : DrawerLayout.DrawerListener {
-            override fun onDrawerSlide(drawerView: View, slideOffset: Float) {}
-            override fun onDrawerStateChanged(state: Int) {
-                if (drawerLayout.isDrawerOpen(androidx.core.view.GravityCompat.START)) {
-                    val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-                    imm.hideSoftInputFromWindow(window.decorView.windowToken, 0)
-                }
-            }
-            override fun onDrawerOpened(drawerView: View) {}
-            override fun onDrawerClosed(drawerView: View) {}
-        })
-
-        drawerNewChatButton.setOnClickListener {
-            createNewChat()
-            drawerLayout.closeDrawers()
-        }
-
-
-        // Setup Session List in Sidebar
-        sessionAdapter = SessionAdapter(
-            sessionManager.getSessions(),
-            onSessionClick = { session ->
-                loadSession(session)
-                drawerLayout.closeDrawers()
-            },
-            onDeleteClick = { session ->
-                showDeleteConfirmationDialog(session)
-            }
-        )
-        sessionRecyclerView.layoutManager = LinearLayoutManager(this)
-        sessionRecyclerView.adapter = sessionAdapter
-        refreshSessionList()
-    }
-
-    private fun showDeleteConfirmationDialog(session: ChatSession) {
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Chat löschen")
-            .setMessage("Möchtest du diesen Chat wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.")
-            .setPositiveButton("Löschen") { _, _ ->
-                sessionManager.deleteSession(session.id)
-                refreshSessionList()
-                if (activeSession?.id == session.id) {
-                    createNewChat()
-                }
-            }
-            .setNegativeButton("Abbrechen", null)
-            .show()
-    }
-
-    private fun refreshSessionList() {
-        sessionAdapter.updateSessions(sessionManager.getSessions())
-    }
-
-    private fun loadInitialSession() {
-        createNewChat()
-    }
-
-    private fun createNewChat() {
-        activeSession = ChatSession(title = "Neuer Chat")
-        chatHistory.clear()
-        chatAdapter.notifyDataSetChanged()
-        chatEditText.text.clear()
-    }
-
-    private fun loadSession(session: ChatSession) {
-        activeSession = session
-        chatHistory.clear()
-        chatHistory.addAll(session.messages)
-        chatAdapter.notifyDataSetChanged()
-        if (chatHistory.isNotEmpty()) {
-            chatRecyclerView.scrollToPosition(chatHistory.size - 1)
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        updateModelStatus()
-    }
-
-    private fun updateModelStatus() {
-        val modelName = modelManager.getLocalModelName()
-        val statusColor = ContextCompat.getColor(this, R.color.jarvis_primary)
-        if (modelName != null) {
-            modelStatusText.text = getString(R.string.model_status_active, modelName)
-            modelStatusText.setTextColor(statusColor)
-        } else {
-            modelStatusText.text = getString(R.string.model_status_none)
-            modelStatusText.setTextColor(statusColor)
-        }
-    }
-
-    private fun sendMessage() {
-        val text = chatEditText.text.toString().trim()
-        if (text.isEmpty()) return
-
-        val session = activeSession ?: return
-
-        // User Message
-        val userMsg = ChatMessage(text = text, isUser = true, senderName = "Du")
-        chatHistory.add(userMsg)
-        session.messages.add(userMsg)
-        chatAdapter.notifyItemInserted(chatHistory.size - 1)
-        chatRecyclerView.scrollToPosition(chatHistory.size - 1)
-
-        chatEditText.text.clear()
-
-        // Auto-title logic: if it's the first message
-        if (session.title == "Neuer Chat" || session.title == "Chat") {
-            session.title = text.take(25) + (if (text.length > 25) "..." else "")
-        }
-        session.lastUpdated = System.currentTimeMillis()
-        sessionManager.updateSession(session)
-        refreshSessionList()
-
-        val activeModelName = modelManager.getLocalModelName() ?: "Simulations-KI"
-
-        // Initial AI Message entry for streaming
-        val aiMessageIndex = chatHistory.size
-        val aiMessage = ChatMessage(text = "", isUser = false, senderName = "KI ($activeModelName)")
-        chatHistory.add(aiMessage)
-        session.messages.add(aiMessage)
-        chatAdapter.notifyItemInserted(aiMessageIndex)
-        chatRecyclerView.scrollToPosition(aiMessageIndex)
-
-        // Stream response token by token live into UI
-        lifecycleScope.launch {
-            try {
-                modelManager.chatStream(chatHistory).collect { token ->
-                    aiMessage.text += token
-                    chatAdapter.notifyItemChanged(aiMessageIndex)
-                    chatRecyclerView.scrollToPosition(aiMessageIndex)
-                }
-                // Save session after stream completes
-                session.lastUpdated = System.currentTimeMillis()
-                sessionManager.updateSession(session)
-                refreshSessionList()
-            } catch (e: Exception) {
-                val errorText = getString(R.string.error_message, e.message ?: "Unknown error")
-                if (aiMessage.text.isEmpty()) {
-                    aiMessage.text = errorText
-                } else {
-                    aiMessage.text += "\n[$errorText]"
-                }
-                chatAdapter.notifyItemChanged(aiMessageIndex)
-            }
-        }
-    }
-
-    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent?): Boolean {
-        if (keyCode == android.view.KeyEvent.KEYCODE_ENTER && event?.action == android.view.KeyEvent.ACTION_DOWN) {
-            sendMessage()
-            return true
-        }
-        return super.onKeyUp(keyCode, event)
     }
 }

@@ -5,6 +5,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 
 class SessionManager(private val context: Context) {
 
@@ -89,6 +90,7 @@ class SessionManager(private val context: Context) {
         val messagesArray = JSONArray()
         for (msg in session.messages) {
             val msgJson = JSONObject()
+            msgJson.put("id", msg.id)
             msgJson.put("text", msg.text)
             msgJson.put("isUser", msg.isUser)
             msgJson.put("senderName", msg.senderName)
@@ -109,6 +111,7 @@ class SessionManager(private val context: Context) {
             val msgJson = messagesArray.getJSONObject(i)
             messages.add(
                 ChatMessage(
+                    id = msgJson.optString("id", UUID.randomUUID().toString()),
                     text = msgJson.getString("text"),
                     isUser = msgJson.getBoolean("isUser"),
                     senderName = msgJson.optString("senderName", "KI")
