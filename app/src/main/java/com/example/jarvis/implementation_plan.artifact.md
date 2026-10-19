@@ -1,47 +1,45 @@
-# Open WebUI-style Chat Management Implementation
+# Professional Refactor & UX Polish
 
-This plan aims to transform the current single-chat interface into a multi-session chat management system, providing a professional UX similar to Open WebUI.
+This plan aims to improve the app's architectural quality and perfect the "premium" user experience.
+
+## Goals
+1. **Perfect Keyboard Handling**: Ensure the chat list responds fluidly to the keyboard appearing/disappearing.
+2. **Architectural Refactor**:
+    * Move from a monolithic `MainActivity.kt` to a clean, layered architecture.
+    * Implement a Domain Layer with Use Cases.
+    * Implement a clean UI layer (Screens, Components, Theme).
+    * Follow Unidirectional Data Flow (UDF).
 
 ## Proposed Changes
 
-### 1. Data & Persistence Layer
-Implement a robust way to save and load multiple chat sessions.
+### 1. [UI Layer] Modularization
+Moving all UI-related code out of `MainActivity`.
 
-#### [NEW] [ChatSession.kt](file:///home/noah/AndroidStudioProjects/Jarvis/app/src/main/java/com/example/jarvis/ChatSession.kt)
-- Data class representing a single conversation.
-- Fields: `id` (UUID), `title`, `messages` (List of `ChatMessage`), `lastUpdated`.
+#### [NEW] `com.example.jarvis.ui.theme.Theme.kt`
+- Contains `JarvisTheme`.
 
-#### [NEW] [SessionManager.kt](file:///home/noah/AndroidStudioProjects/Jarvis/app/src/main/java/com/example/jarvis/SessionManager.kt)
-- Handles persistence of `List<ChatSession>` using JSON serialization (via Gson or similar, or manual JSON if dependencies are limited).
-- Methods: `getSessions()`, `saveSessions()`, `addSession()`, `deleteSession()`, `updateSession()`.
+#### [NEW] `com.example.jarvis.ui.components.ChatComponents.kt`
+- Contains `MessageBubble`, `ChatEmptyState`, and `ThinkingAnimation`.
 
-### 2. UI Layer (Layouts)
-Update the layout to support a sidebar (Drawer) for navigation.
+#### [NEW] `com.example.jarvis.ui.screens.MainScreen.kt`
+- Contains `MainScreen` logic and the refined keyboard-handling layout.
 
-#### [MODIFY] [activity_main.xml](file:///home/noah/AndroidStudioProjects/Jarvis/app/src/main/res/layout/activity_main.xml)
-- Wrap the existing layout in a `androidx.drawerlayout.widget.DrawerLayout`.
-- Add a `com.google.android.material.navigation.NavigationView` as the drawer.
-- Replace the `clearChatButton` with a `newChatButton`.
+#### [MODIFY] `com.example.jarvis.MainActivity.kt`
+- Reduced to just `onCreate` and `setContent`.
 
-#### [NEW] [item_chat_session.xml](file:///home/noah/AndroidStudioProjects/Jarvis/app/src/main/res/layout/item_chat_session.xml)
-- A simple layout for the chat history items in the sidebar (Title + Icon).
+### 2. [Domain Layer] Separation of Concerns
+Decoupling the ViewModel from the low-level implementation.
 
-### 3. Logic Layer (MainActivity)
-Orchestrate the session switching and automated titling.
+#### [NEW] `com.example.jarvis.domain.usecase.SendMessageUseCase.kt`
+- Encapsulates the logic for sending a message (interaction with `ModelManager` and `SessionManager`).
 
-#### [MODIFY] [MainActivity.kt](file:///home/noah/AndroidStudioProjects/Jarvis/app/src/main/java/com/example/jarvis/MainActivity.kt)
-- **State Management:** Track `activeSession: ChatSession?`.
-- **Drawer Integration:** Handle opening/closing the drawer and selecting sessions.
-- **New Chat Logic:** When "New Chat" is clicked, create a blank session and clear the UI.
-- **Automated Titling:** After the first AI response is received, generate a title based on the user's prompt and save the session.
-- **Session Switching:** Update `chatHistory` and `chatAdapter` when a user selects an old chat.
-- **Sidebar Sync:** Refresh the sidebar list whenever a session is added, updated, or deleted.
+#### [MODIFY] `com.example.jarvis.ChatViewModel.kt`
+- Uses `SendMessageUseCase` instead of calling `ModelManager` directly.
 
 ## Verification Plan
 
 ### Manual Verification
-1.  **New Chat:** Click "New Chat" -> UI clears -> Start typing -> AI responds -> A new entry appears in the sidebar.
-2.  **Persistence:** Start a chat -> Close app -> Reopen app -> Check if the chat is still in the sidebar.
-3.  **Switching:** Select an old chat from sidebar -> Verify messages appear correctly in the main view.
-4.  **Titling:** Verify that the chat title is automatically generated after the first turn.
-5.  **Deletion:** (If implemented) Verify that deleting a chat removes it from the list and UI.
+- **Keyboard Test**: Open keyboard in chat, ensure the list scrolls smoothly and the input bar stays above the keyboard.
+- **Empty State Test**: Start a new chat and ensure the "JARVIS" empty state is visible.
+- **Flow Test**: Send a message, ensure the "Thinking" animation appears and the response streams in correctly.
+- **Navigation Test**: Ensure the drawer and model selection still work.

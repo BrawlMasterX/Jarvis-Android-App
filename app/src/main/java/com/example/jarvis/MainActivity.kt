@@ -8,12 +8,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -25,10 +27,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dagger.hilt.android.AndroidEntryPoint
@@ -53,18 +61,18 @@ class MainActivity : ComponentActivity() {
 fun JarvisTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Color(0xFF00F2FF),         // Bright Electric Cyan / Cool Blue
+            primary = Color(0xFF00F2FF),         // Bright Electric Cyan
             onPrimary = Color(0xFF001014),
             primaryContainer = Color(0xFF00B8D4),
             onPrimaryContainer = Color(0xFFFFFFFF),
             secondary = Color(0xFF00F2FF),
             onSecondary = Color(0xFF001014),
-            background = Color(0xFF1C1C1E),        // Jarvis Deep Space Background
-            onBackground = Color(0xFFE0F7FA),    // Jarvis Main Text Cyan-White
-            surface = Color(0xFF10141D),           // Jarvis Dark Surface
+            background = Color(0xFF0B0E14),        // Deeper Space Background
+            onBackground = Color(0xFFE0F7FA),
+            surface = Color(0xFF161B22),           // Deep Dark Surface
             onSurface = Color(0xFFE0F7FA),
-            surfaceVariant = Color(0xFF1C232E),  // Jarvis Surface Variant for AI bubbles
-            onSurfaceVariant = Color(0xFF78909C), // Jarvis Secondary Text
+            surfaceVariant = Color(0xFF1C232E),
+            onSurfaceVariant = Color(0xFF78909C),
             error = Color(0xFFFF5252)
         ),
         content = content
@@ -88,6 +96,7 @@ fun MainScreen(
 
     var textInput by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     val modelSelectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -103,10 +112,18 @@ fun MainScreen(
         }
     }
 
-    // Auto scroll to bottom on new messages or updates
-    LaunchedEffect(uiState.chatHistory.size, uiState.chatHistory.lastOrNull()?.text) {
+    // --- IMPROVED SCROLLING LOGIC ---
+    // 1. Smooth scroll for major changes (new message/keyboard)
+    LaunchedEffect(uiState.chatHistory.size, isImeVisible) {
         if (uiState.chatHistory.isNotEmpty()) {
             listState.animateScrollToItem(uiState.chatHistory.size - 1)
+        }
+    }
+
+    // 2. Instant scroll for streaming (avoids lag during token updates)
+    LaunchedEffect(uiState.chatHistory.lastOrNull()?.text) {
+        if (uiState.chatHistory.isNotEmpty()) {
+            listState.scrollToItem(uiState.chatHistory.size - 1)
         }
     }
 
@@ -252,101 +269,115 @@ fun MainScreen(
                 )
             }
         ) { paddingValues ->
+            // --- IMPROVED LAYOUT STRUCTURE ---
+            // We use a Column that fills the size and apply imePadding to the container
+            // to ensure the List and Input move together smoothly.
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
-                    .imePadding()
                     .background(MaterialTheme.colorScheme.background)
+                    .imePadding() 
             ) {
-                if (uiState.isLoading) {
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                }
-
                 // Chat message list
-                LazyColumn(
-                    state = listState,
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(vertical = 16.dp)
                 ) {
-                    items(
-                        items = uiState.chatHistory,
-                        key = { it.id }
-                    ) { message ->
-                        MessageBubble(message = message)
+                    if (uiState.chatHistory.isEmpty() && !uiState.isLoading) {
+                        ChatEmptyState()
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                            contentPadding = PaddingValues(vertical = 24.dp)
+                        ) {
+                            items(
+                                items = uiState.chatHistory,
+                                key = { it.id }
+                            ) { message ->
+                                MessageBubble(message = message)
+                            }
+
+                            if (uiState.isLoading) {
+                                item {
+                                    ThinkingAnimation()
+                                }
+                            }
+                        }
                     }
                 }
 
-                // Input bar
-                Surface(
-                    tonalElevation = 0.dp,
-                    color = Color.Transparent, // Hintergrund komplett transparent machen
+                // --- HIGH-END INPUT BAR ---
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(8.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                color = MaterialTheme.colorScheme.surfaceVariant, // Dunkler Anthrazit-Hintergrund für die Leiste
-                                shape = RoundedCornerShape(28.dp)
-                            )
-                            .padding(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        tonalElevation = 4.dp,
+                        shadowElevation = 8.dp,
+                        shape = RoundedCornerShape(32.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        OutlinedTextField(
-                            value = textInput,
-                            onValueChange = { textInput = it },
-                            placeholder = {
-                                Text(
-                                    "Nachricht an JARVIS schreiben...",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 50.dp, max = 150.dp),
-                            shape = RoundedCornerShape(24.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color.Transparent, // Kein doppelter Rahmen
-                                unfocusedBorderColor = Color.Transparent,
-                                disabledBorderColor = Color.Transparent,
-                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent
-                            )
-                        )
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
-                        IconButton(
-                            onClick = {
-                                if (textInput.isNotBlank()) {
-                                    chatViewModel.sendMessage(textInput) {
-                                        sessionViewModel.refreshSessionList()
-                                    }
-                                    textInput = ""
-                                }
-                            },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(22.dp))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Senden",
-                                tint = MaterialTheme.colorScheme.onPrimary
+                            TextField(
+                                value = textInput,
+                                onValueChange = { textInput = it },
+                                placeholder = {
+                                    Text(
+                                        "Nachricht an JARVIS...",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp, max = 150.dp),
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    disabledContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                shape = RoundedCornerShape(24.dp)
                             )
+
+                            IconButton(
+                                onClick = {
+                                    if (textInput.isNotBlank()) {
+                                        chatViewModel.sendMessage(textInput) {
+                                            sessionViewModel.refreshSessionList()
+                                        }
+                                        textInput = ""
+                                    }
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (textInput.isNotBlank()) MaterialTheme.colorScheme.primary 
+                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                                    )
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Senden",
+                                    tint = if (textInput.isNotBlank()) MaterialTheme.colorScheme.onPrimary 
+                                           else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -359,38 +390,139 @@ fun MainScreen(
 fun MessageBubble(message: ChatMessage) {
     val isUser = message.isUser
     val alignment = if (isUser) Alignment.End else Alignment.Start
-    val bubbleColor = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+    
+    // --- HIGH-END BUBBLE DESIGN ---
+    val bubbleBackground = if (isUser) {
+        Brush.linearGradient(
+            colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+        )
+    }
+
     val textColor = if (isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    val shape = if (isUser) {
+        RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp)
+    } else {
+        RoundedCornerShape(20.dp, 20.dp, 20.dp, 4.dp)
+    }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
         horizontalAlignment = alignment
     ) {
-        Text(
-            text = message.senderName,
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 2.dp, start = 4.dp, end = 4.dp)
-        )
+        if (!isUser) {
+            Text(
+                text = message.senderName,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
+            )
+        }
+
         Box(
             modifier = Modifier
-                .widthIn(max = 280.dp)
-                .clip(
-                    RoundedCornerShape(
-                        topStart = 16.dp,
-                        topEnd = 16.dp,
-                        bottomStart = if (isUser) 16.dp else 4.dp,
-                        bottomEnd = if (isUser) 4.dp else 16.dp
-                    )
-                )
-                .background(bubbleColor)
-                .padding(12.dp)
+                .widthIn(max = 320.dp)
+                .clip(shape)
+                .background(bubbleBackground)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .shadow(if (isUser) 4.dp else 0.dp, shape)
         ) {
             Text(
                 text = message.text,
                 color = textColor,
-                fontSize = 15.sp
+                fontSize = 16.sp,
+                lineHeight = 24.sp
             )
         }
+    }
+}
+
+@Composable
+fun ChatEmptyState() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(100.dp)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "J",
+                style = MaterialTheme.typography.displayMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = "JARVIS",
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Wie kann ich dir heute helfen?",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+fun ThinkingAnimation() {
+    val infiniteTransition = rememberInfiniteTransition(label = "thinking")
+    val alpha by infiniteTransition.animateFloat(
+        initialValue = 0.3f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "alpha"
+    )
+
+    val scale by infiniteTransition.animateFloat(
+        initialValue = 0.8f,
+        targetValue = 1.1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "scale"
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(12.dp)
+                .scale(scale)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = "JARVIS denkt nach...",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
+            fontWeight = FontWeight.Medium
+        )
     }
 }

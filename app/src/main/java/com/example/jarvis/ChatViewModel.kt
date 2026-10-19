@@ -97,7 +97,7 @@ class ChatViewModel @Inject constructor(
         // 3. Streaming starten
         viewModelScope.launch {
             try {
-                modelManager.chatStream(currentSession.messages).collect { token ->
+                modelManager.chatStream(currentSession.messages.toList()).collect { token ->
                     val index = currentSession.messages.indexOfFirst { it.id == aiMsg.id }
                     aiMsg = aiMsg.copy(text = aiMsg.text + token)
                     if (index != -1) {
