@@ -2,35 +2,34 @@ package com.example.jarvis
 
 import android.content.Intent
 import android.os.Bundle
-import android.view.LayoutInflater
-import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.ImageView
-import android.widget.TextView
 import android.widget.Toast
-import com.google.android.material.floatingactionbutton.FloatingActionButton
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import com.example.jarvis.ui.theme.JarvisTheme
 import kotlinx.coroutines.launch
 import java.io.File
 
-class ModelLibraryActivity : AppCompatActivity() {
+@AndroidEntryPoint
+class ModelLibraryActivity : ComponentActivity() {
 
-    private lateinit var modelManager: ModelManager
-    private lateinit var recyclerView: RecyclerView
-    private lateinit var adapter: ModelLibraryAdapter
-    private val modelPaths = mutableListOf<String>()
-
-    enum class Mode { SELECT, MANAGE }
-    private var currentMode = Mode.SELECT
+    @Inject
+    lateinit var modelManager: ModelManager
+    private val modelPathsState = mutableStateListOf<String>()
 
     private val fileSelector = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK && result.data != null) {
@@ -54,104 +53,117 @@ class ModelLibraryActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContentView(R.layout.activity_model_library)
-
-        val mainView = findViewById<View>(R.id.main)
-        ViewCompat.setOnApplyWindowInsetsListener(mainView) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(
-                systemBars.left,
-                systemBars.top,
-                systemBars.right,
-                systemBars.bottom
-            )
-            insets
-        }
-
-        modelManager = ModelManager(this)
-        recyclerView = findViewById(R.id.modelRecyclerView)
-        val addButton = findViewById<FloatingActionButton>(R.id.addButton)
-
-        recyclerView.layoutManager = LinearLayoutManager(this)
-
-
-        addButton.setOnClickListener {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                type = "*/*"
-                addCategory(Intent.CATEGORY_OPENABLE)
-            }
-            fileSelector.launch(intent)
-        }
-
         refreshList()
+
+        setContent {
+            JarvisTheme {
+                ModelLibraryScreen(
+                    modelPaths = modelPathsState,
+                    onAddClick = {
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            type = "*/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }
+                        fileSelector.launch(intent)
+                    },
+                    onDeleteModel = { path ->
+                        modelManager.removeModel(path)
+                        refreshList()
+                        Toast.makeText(this@ModelLibraryActivity, "Gelöscht", Toast.LENGTH_SHORT).show()
+                    },
+                    onSelectModel = { path ->
+                        val resultIntent = Intent().apply {
+                            if (path == null) {
+                                putExtra("SELECT_SIMULATION", true)
+                            } else {
+                                putExtra("SELECTED_MODEL_PATH", path)
+                            }
+                        }
+                        setResult(RESULT_OK, resultIntent)
+                        finish()
+                    }
+                )
+            }
+        }
     }
 
     private fun refreshList() {
-        modelPaths.clear()
-        modelPaths.addAll(modelManager.getSavedModelPaths())
-        adapter = ModelLibraryAdapter(modelPaths) { path ->
-            showDeleteConfirmation(path)
-        }
-        recyclerView.adapter = adapter
+        modelPathsState.clear()
+        modelPathsState.addAll(modelManager.getSavedModelPaths())
     }
+}
 
-    private fun showDeleteConfirmation(path: String) {
-        AlertDialog.Builder(this)
-            .setTitle("Modell löschen")
-            .setMessage("Möchtest du das Modell wirklich unwiderruflich löschen?")
-            .setPositiveButton("Löschen") { _, _ ->
-                modelManager.removeModel(path)
-                refreshList()
-                Toast.makeText(this, "Gelöscht", Toast.LENGTH_SHORT).show()
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ModelLibraryScreen(
+    modelPaths: List<String>,
+    onAddClick: () -> Unit,
+    onDeleteModel: (String) -> Unit,
+    onSelectModel: (String?) -> Unit
+) {
+    var showDeleteDialog by remember { mutableStateOf<String?>(null) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Model Library") }
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(onClick = onAddClick) {
+                Icon(Icons.Default.Add, contentDescription = "Add Model")
             }
-            .setNegativeButton("Abbrechen", null)
-            .show()
-    }
-
-    inner class ModelLibraryAdapter(
-        private val paths: List<String>,
-        private val onActionClick: (String) -> Unit
-    ) : RecyclerView.Adapter<ModelLibraryAdapter.ViewHolder>() {
-
-        inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
-            val nameText: TextView = view.findViewById(R.id.modelNameText)
-            val deleteBtn: ImageView = view.findViewById(R.id.deleteButton)
         }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val view = LayoutInflater.from(parent.context)
-                .inflate(R.layout.item_model_library, parent, false)
-            return ViewHolder(view)
-        }
-
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            val isSimulation = position == 0
-            val path = if (isSimulation) "" else paths[position - 1]
-            val file = if (isSimulation) File("") else File(path)
-            
-            if (isSimulation) {
-                holder.nameText.text = "Simulation (Prototyp)"
-                holder.deleteBtn.visibility = View.GONE
-            } else {
-                holder.nameText.text = file.name.substringBeforeLast(".")
-                holder.deleteBtn.visibility = View.VISIBLE
-                holder.deleteBtn.setOnClickListener { onActionClick(path) }
-            }
-
-            holder.itemView.setOnClickListener {
-                val resultIntent = Intent().apply {
-                    if (isSimulation) {
-                        putExtra("SELECT_SIMULATION", true)
-                    } else {
-                        putExtra("SELECTED_MODEL_PATH", path)
-                    }
+    ) { innerPadding ->
+        Box(modifier = Modifier.padding(innerPadding)) {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                // Simulation Item
+                item {
+                    ListItem(
+                        headlineContent = { Text("Simulation (Prototyp)") },
+                        modifier = Modifier.clickable { onSelectModel(null) }
+                    )
                 }
-                setResult(RESULT_OK, resultIntent)
-                finish()
+
+                // Model Items
+                itemsIndexed(modelPaths) { _, path ->
+                    val fileName = File(path).name.substringBeforeLast(".")
+                    ListItem(
+                        headlineContent = { Text(fileName) },
+                        trailingContent = {
+                            IconButton(onClick = { showDeleteDialog = path }) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Delete",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        },
+                        modifier = Modifier.clickable { onSelectModel(path) }
+                    )
+                }
+            }
+
+            if (showDeleteDialog != null) {
+                AlertDialog(
+                    onDismissRequest = { showDeleteDialog = null },
+                    title = { Text("Modell löschen") },
+                    text = { Text("Möchtest du das Modell wirklich unwiderruflich löschen?") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showDeleteDialog?.let { onDeleteModel(it) }
+                            showDeleteDialog = null
+                        }) {
+                            Text("Löschen")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDeleteDialog = null }) {
+                            Text("Abbrechen")
+                        }
+                    }
+                )
             }
         }
-
-        override fun getItemCount() = paths.size + 1
-
     }
 }

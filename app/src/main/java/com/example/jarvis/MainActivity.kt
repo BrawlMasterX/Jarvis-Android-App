@@ -28,7 +28,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -42,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.jarvis.ui.theme.JarvisTheme
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -57,27 +57,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable
-fun JarvisTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Color(0xFF00F2FF),         // Bright Electric Cyan
-            onPrimary = Color(0xFF001014),
-            primaryContainer = Color(0xFF00B8D4),
-            onPrimaryContainer = Color(0xFFFFFFFF),
-            secondary = Color(0xFF00F2FF),
-            onSecondary = Color(0xFF001014),
-            background = Color(0xFF0B0E14),        // Deeper Space Background
-            onBackground = Color(0xFFE0F7FA),
-            surface = Color(0xFF161B22),           // Deep Dark Surface
-            onSurface = Color(0xFFE0F7FA),
-            surfaceVariant = Color(0xFF1C232E),
-            onSurfaceVariant = Color(0xFF78909C),
-            error = Color(0xFFFF5252)
-        ),
-        content = content
-    )
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -119,41 +119,39 @@ class ModelManager(private val context: Context) {
         }
     }
 
-    fun switchModel(path: String) {
-        if (localModelPath == path) return
+    suspend fun switchModel(path: String) = withContext(Dispatchers.Default) {
+        if (localModelPath == path) return@withContext
 
-        managerScope.launch {
-            _isLoading.value = true
-            try {
-                localModelPath = path
-                chatEngine = LlamaCppChatEngine(path)
-                resetInactivityTimer()
-                Log.d(TAG, "Switched to model: $path")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to switch to model: $path", e)
-                chatEngine = SimulatedChatEngine()
-                localModelPath = null
-            } finally {
-                _isLoading.value = false
-            }
+        _isLoading.value = true
+        try {
+            localModelPath = path
+            chatEngine = LlamaCppChatEngine(path)
+            resetInactivityTimer()
+            Log.d(TAG, "Switched to model: $path")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to switch to model: $path", e)
+            chatEngine = SimulatedChatEngine()
+            localModelPath = null
+        } finally {
+            _isLoading.value = false
         }
     }
 
-    fun switchToSimulation() {
-        managerScope.launch {
-            _isLoading.value = true
-            try {
-                localModelPath = null
-                chatEngine = SimulatedChatEngine()
-                resetInactivityTimer()
-                Log.d(TAG, "Switched to Simulation mode")
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to switch to simulation mode", e)
-            } finally {
-                _isLoading.value = false
-            }
+
+    suspend fun switchToSimulation() = withContext(Dispatchers.Default) {
+        _isLoading.value = true
+        try {
+            localModelPath = null
+            chatEngine = SimulatedChatEngine()
+            resetInactivityTimer()
+            Log.d(TAG, "Switched to Simulation mode")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to switch to simulation mode", e)
+        } finally {
+            _isLoading.value = false
         }
     }
+
 
     private fun resetInactivityTimer() {
         inactivityJob?.cancel()
