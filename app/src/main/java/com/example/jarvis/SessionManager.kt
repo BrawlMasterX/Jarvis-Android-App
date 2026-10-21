@@ -27,7 +27,8 @@ class SessionManager(private val context: Context) {
             for (i in 0 until jsonArray.length()) {
                 sessions.add(parseSession(jsonArray.getJSONObject(i)))
             }
-            sessions.sortedByDescending { it.lastUpdated }
+            // Sort: Pinned first (by lastUpdated), then unpinned (by lastUpdated)
+            sessions.sortedWith(compareByDescending<ChatSession> { it.isPinned }.thenByDescending { it.lastUpdated })
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load sessions", e)
             emptyList()
@@ -37,6 +38,7 @@ class SessionManager(private val context: Context) {
     /**
      * Saves the entire list of sessions to internal storage.
      */
+    @Synchronized
     fun saveSessions(sessions: List<ChatSession>) {
         try {
             val jsonArray = JSONArray()
@@ -44,7 +46,12 @@ class SessionManager(private val context: Context) {
                 jsonArray.put(serializeSession(session))
             }
             val file = File(context.filesDir, SESSIONS_FILE_NAME)
-            file.writeText(jsonArray.toString())
+            val tmpFile = File(context.filesDir, "$SESSIONS_FILE_NAME.tmp")
+            tmpFile.writeText(jsonArray.toString())
+            if (tmpFile.exists()) {
+                if (file.exists()) file.delete()
+                tmpFile.renameTo(file)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save sessions", e)
         }
@@ -75,6 +82,34 @@ class SessionManager(private val context: Context) {
         saveSessions(sessions)
     }
 
+    fun updateSessionTitle(sessionId: String, newTitle: String) {
+        val sessions = getSessions().toMutableList()
+        val session = sessions.find { it.id == sessionId }
+        if (session != null) {
+            session.title = newTitle.trim().ifEmpty { "Neuer Chat" }
+            session.lastUpdated = System.currentTimeMillis()
+            saveSessions(sessions)
+        }
+    }
+
+    fun togglePinSession(sessionId: String) {
+        val sessions = getSessions().toMutableList()
+        val session = sessions.find { it.id == sessionId }
+        if (session != null) {
+            session.isPinned = !session.isPinned
+            saveSessions(sessions)
+        }
+    }
+
+    fun moveSessionToFolder(sessionId: String, folderName: String?) {
+        val sessions = getSessions().toMutableList()
+        val session = sessions.find { it.id == sessionId }
+        if (session != null) {
+            session.folder = folderName?.trim()?.ifEmpty { null }
+            saveSessions(sessions)
+        }
+    }
+
     fun getSession(sessionId: String): ChatSession? {
         return getSessions().find { it.id == sessionId }
     }
@@ -86,9 +121,12 @@ class SessionManager(private val context: Context) {
         json.put("id", session.id)
         json.put("title", session.title)
         json.put("lastUpdated", session.lastUpdated)
+        json.put("isPinned", session.isPinned)
+        json.put("folder", session.folder ?: JSONObject.NULL)
 
         val messagesArray = JSONArray()
-        for (msg in session.messages) {
+        val currentMsgs = synchronized(session.messages) { session.messages.toList() }
+        for (msg in currentMsgs) {
             val msgJson = JSONObject()
             msgJson.put("id", msg.id)
             msgJson.put("text", msg.text)
@@ -104,6 +142,8 @@ class SessionManager(private val context: Context) {
         val id = json.getString("id")
         val title = json.getString("title")
         val lastUpdated = json.getLong("lastUpdated")
+        val isPinned = json.optBoolean("isPinned", false)
+        val folder = if (json.has("folder") && !json.isNull("folder")) json.getString("folder") else null
 
         val messages = mutableListOf<ChatMessage>()
         val messagesArray = json.getJSONArray("messages")
@@ -119,6 +159,6 @@ class SessionManager(private val context: Context) {
             )
         }
 
-        return ChatSession(id, title, messages, lastUpdated)
+        return ChatSession(id, title, messages, lastUpdated, isPinned, folder)
     }
 }

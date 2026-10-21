@@ -7,7 +7,6 @@ import kotlinx.coroutines.flow.flow
 
 class SimulatedChatEngine : ChatEngine {
     override suspend fun generateResponse(messages: List<ChatMessage>): String {
-        delay(1000)
         val lastUserMessage = messages.lastOrNull { it.isUser }?.text ?: "nothing"
         return "AI Response to: \"$lastUserMessage\" (Simuliert)"
     }
@@ -15,9 +14,6 @@ class SimulatedChatEngine : ChatEngine {
     override fun generateResponseStream(messages: List<ChatMessage>): Flow<String> = flow {
         val lastUserMessage = messages.lastOrNull { it.isUser }?.text ?: "nothing"
         val fullResponse = "AI Response to: \"$lastUserMessage\" (Simuliert)"
-        for (word in fullResponse.split(" ")) {
-            delay(100)
-            emit("$word ")
-        }
+        emit(fullResponse)
     }
 }

@@ -120,7 +120,7 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChat(
     int num_threads = std::min(6, std::max(2, hardware_threads));
 
     llama_context_params ctx_params = llama_context_default_params();
-    ctx_params.n_ctx = 2048;
+    ctx_params.n_ctx = 32768; // 32k Context Window for modern mobile devices (e.g. Samsung S25)
     ctx_params.n_batch = 512;
     ctx_params.n_ubatch = 512;
     ctx_params.n_threads = num_threads;
@@ -167,7 +167,7 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChat(
     llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     std::string response_text;
-    const int max_tokens = 512;
+    const int max_tokens = 2048;
 
     for (int i = 0; i < max_tokens; ++i) {
         llama_token id = llama_sampler_sample(smpl, ctx, -1);
@@ -283,7 +283,7 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
     int num_threads = std::min(6, std::max(2, hardware_threads));
 
     llama_context_params ctx_params = llama_context_default_params();
-    ctx_params.n_ctx = 2048;
+    ctx_params.n_ctx = 32768; // 32k Context Window for modern mobile devices (e.g. Samsung S25)
     ctx_params.n_batch = 512;
     ctx_params.n_ubatch = 512;
     ctx_params.n_threads = num_threads;
@@ -332,7 +332,7 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
     llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.7f));
     llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
-    const int max_tokens = 512;
+    const int max_tokens = 2048;
     int generated_count = 0;
     auto t_start = std::chrono::high_resolution_clock::now();
 

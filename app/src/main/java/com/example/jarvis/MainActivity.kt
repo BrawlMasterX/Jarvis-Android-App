@@ -8,9 +8,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,28 +24,39 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.jarvis.ui.components.ChatEmptyState
+import com.example.jarvis.ui.components.MessageBubble
+import com.example.jarvis.ui.components.ThinkingAnimation
 import com.example.jarvis.ui.theme.JarvisTheme
 
 @AndroidEntryPoint
@@ -57,8 +73,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MainScreen(
     chatViewModel: ChatViewModel = hiltViewModel(),
@@ -77,6 +92,21 @@ fun MainScreen(
     val listState = rememberLazyListState()
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
+    // Dialog & UI states for Session management
+    var sessionToRename by remember { mutableStateOf<ChatSession?>(null) }
+    var sessionToMoveFolder by remember { mutableStateOf<ChatSession?>(null) }
+    var newTitleInput by remember { mutableStateOf("") }
+    var newFolderInput by remember { mutableStateOf("") }
+    var expandedFolders by remember { mutableStateOf(setOf<String>()) }
+
+    // Auto-expand folder if active session is in it
+    LaunchedEffect(uiState.activeSession?.id) {
+        val activeFolder = uiState.activeSession?.folder
+        if (activeFolder != null) {
+            expandedFolders = expandedFolders + activeFolder
+        }
+    }
+
     val modelSelectionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -91,19 +121,123 @@ fun MainScreen(
         }
     }
 
-    // --- IMPROVED SCROLLING LOGIC ---
-    // 1. Smooth scroll for major changes (new message/keyboard)
-    LaunchedEffect(uiState.chatHistory.size, isImeVisible) {
-        if (uiState.chatHistory.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.chatHistory.size - 1)
+    // --- AUTO-SCROLL LOGIC ---
+    var autoScrollEnabled by remember { mutableStateOf(true) }
+
+    val isAtBottom by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            if (totalItems == 0) return@derivedStateOf true
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
+            lastVisible.index == totalItems - 1 && (lastVisible.offset + lastVisible.size) <= (layoutInfo.viewportEndOffset + 100)
         }
     }
 
-    // 2. Instant scroll for streaming (avoids lag during token updates)
-    LaunchedEffect(uiState.chatHistory.lastOrNull()?.text) {
-        if (uiState.chatHistory.isNotEmpty()) {
-            listState.scrollToItem(uiState.chatHistory.size - 1)
+    // Disable auto-scroll when user manually scrolls up, re-enable when scrolling back to bottom
+    LaunchedEffect(listState.isScrollInProgress, isAtBottom) {
+        if (listState.isScrollInProgress) {
+            if (!isAtBottom) {
+                autoScrollEnabled = false
+            }
+        } else {
+            if (isAtBottom) {
+                autoScrollEnabled = true
+            }
         }
+    }
+
+    // Auto-scroll during token streaming when autoScrollEnabled is true and user is not actively dragging
+    val lastMessage = uiState.chatHistory.lastOrNull()
+    val lastText = lastMessage?.text
+    val lastThought = lastMessage?.thought
+
+    LaunchedEffect(lastText, lastThought, uiState.isLoading) {
+        if (autoScrollEnabled && !listState.isScrollInProgress && (uiState.chatHistory.isNotEmpty() || uiState.isLoading)) {
+            val targetIndex = if (uiState.isLoading) uiState.chatHistory.size else (uiState.chatHistory.size - 1).coerceAtLeast(0)
+            listState.scrollToItem(targetIndex)
+        }
+    }
+
+    // Smooth scroll when active session changes, new message is sent, or keyboard pops up
+    LaunchedEffect(uiState.activeSession?.id, uiState.chatHistory.size, isImeVisible) {
+        if (uiState.chatHistory.isNotEmpty() || uiState.isLoading) {
+            autoScrollEnabled = true
+            val targetIndex = if (uiState.isLoading) uiState.chatHistory.size else (uiState.chatHistory.size - 1).coerceAtLeast(0)
+            listState.animateScrollToItem(targetIndex)
+        }
+    }
+
+    // --- DIALOGS ---
+    if (sessionToRename != null) {
+        AlertDialog(
+            onDismissRequest = { sessionToRename = null },
+            title = { Text("Chat umbenennen") },
+            text = {
+                OutlinedTextField(
+                    value = newTitleInput,
+                    onValueChange = { newTitleInput = it },
+                    singleLine = true,
+                    label = { Text("Neuer Titel") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    sessionToRename?.let { sessionViewModel.renameSession(it.id, newTitleInput) }
+                    sessionToRename = null
+                }) {
+                    Text("Speichern")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { sessionToRename = null }) {
+                    Text("Abbrechen")
+                }
+            }
+        )
+    }
+
+    if (sessionToMoveFolder != null) {
+        AlertDialog(
+            onDismissRequest = { sessionToMoveFolder = null },
+            title = { Text("In Ordner verschieben") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = newFolderInput,
+                        onValueChange = { newFolderInput = it },
+                        singleLine = true,
+                        label = { Text("Ordnername (leer für kein Ordner)") }
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val existingFolders = sessionViewModel.getFolders()
+                    if (existingFolders.isNotEmpty()) {
+                        Text("Vorhandene Ordner:", style = MaterialTheme.typography.labelMedium)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        existingFolders.forEach { folder ->
+                            TextButton(onClick = {
+                                newFolderInput = folder
+                            }) {
+                                Text("📁 $folder")
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    sessionToMoveFolder?.let { sessionViewModel.moveToFolder(it.id, newFolderInput) }
+                    sessionToMoveFolder = null
+                }) {
+                    Text("Verschieben")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { sessionToMoveFolder = null }) {
+                    Text("Abbrechen")
+                }
+            }
+        )
     }
 
     ModalNavigationDrawer(
@@ -146,48 +280,148 @@ fun MainScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                     Spacer(modifier = Modifier.height(8.dp))
+
                     LazyColumn(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(sessions) { session ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (session.id == uiState.activeSession?.id)
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                                        else
-                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        val pinnedSessions = sessions.filter { it.isPinned }
+                        val otherSessions = sessions.filter { !it.isPinned }
+                        val folders = sessions.mapNotNull { it.folder }.distinct().sorted()
+
+                        // 1. Pinned Section
+                        if (pinnedSessions.isNotEmpty()) {
+                            item {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp)) {
+                                    Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        "Angepinnt",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
                                     )
-                                    .clickable {
+                                }
+                            }
+                            items(pinnedSessions, key = { it.id }) { session ->
+                                DrawerSessionItem(
+                                    session = session,
+                                    isSelected = session.id == uiState.activeSession?.id,
+                                    onClick = {
                                         keyboardController?.hide()
                                         chatViewModel.loadSession(session)
                                         scope.launch { drawerState.close() }
-                                    }
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = session.title,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    color = if (session.id == uiState.activeSession?.id)
-                                        MaterialTheme.colorScheme.primary
-                                    else
-                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    onRename = {
+                                        newTitleInput = session.title
+                                        sessionToRename = session
+                                    },
+                                    onTogglePin = { sessionViewModel.togglePin(session.id) },
+                                    onMoveFolder = {
+                                        newFolderInput = session.folder ?: ""
+                                        sessionToMoveFolder = session
+                                    },
+                                    onDelete = { sessionViewModel.deleteSession(session.id) }
                                 )
-                                IconButton(onClick = {
-                                    sessionViewModel.deleteSession(session.id)
-                                }) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = "Löschen",
-                                        tint = MaterialTheme.colorScheme.error
+                            }
+                        }
+
+                        // 2. Folders Section (Collapsible with Arrow)
+                        folders.forEach { folderName ->
+                            val folderSessions = otherSessions.filter { it.folder == folderName }
+                            if (folderSessions.isNotEmpty()) {
+                                val isExpanded = expandedFolders.contains(folderName)
+                                item {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                expandedFolders = if (isExpanded) {
+                                                    expandedFolders - folderName
+                                                } else {
+                                                    expandedFolders + folderName
+                                                }
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                            contentDescription = if (isExpanded) "Ordner schließen" else "Ordner öffnen",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = folderName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                if (isExpanded) {
+                                    items(folderSessions, key = { it.id }) { session ->
+                                        DrawerSessionItem(
+                                            session = session,
+                                            isSelected = session.id == uiState.activeSession?.id,
+                                            onClick = {
+                                                keyboardController?.hide()
+                                                chatViewModel.loadSession(session)
+                                                scope.launch { drawerState.close() }
+                                            },
+                                            onRename = {
+                                                newTitleInput = session.title
+                                                sessionToRename = session
+                                            },
+                                            onTogglePin = { sessionViewModel.togglePin(session.id) },
+                                            onMoveFolder = {
+                                                newFolderInput = session.folder ?: ""
+                                                sessionToMoveFolder = session
+                                            },
+                                            onDelete = { sessionViewModel.deleteSession(session.id) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. Unassigned Section
+                        val unassignedSessions = otherSessions.filter { it.folder == null }
+                        if (unassignedSessions.isNotEmpty()) {
+                            item {
+                                if (pinnedSessions.isNotEmpty() || folders.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        "Chats",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp)
                                     )
                                 }
+                            }
+                            items(unassignedSessions, key = { it.id }) { session ->
+                                DrawerSessionItem(
+                                    session = session,
+                                    isSelected = session.id == uiState.activeSession?.id,
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        chatViewModel.loadSession(session)
+                                        scope.launch { drawerState.close() }
+                                    },
+                                    onRename = {
+                                        newTitleInput = session.title
+                                        sessionToRename = session
+                                    },
+                                    onTogglePin = { sessionViewModel.togglePin(session.id) },
+                                    onMoveFolder = {
+                                        newFolderInput = session.folder ?: ""
+                                        sessionToMoveFolder = session
+                                    },
+                                    onDelete = { sessionViewModel.deleteSession(session.id) }
+                                )
                             }
                         }
                     }
@@ -235,11 +469,20 @@ fun MainScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = {
-                            keyboardController?.hide()
-                            chatViewModel.createNewChat()
-                        }) {
-                            Icon(Icons.Default.Add, contentDescription = "Neuer Chat", tint = MaterialTheme.colorScheme.primary)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = {
+                                keyboardController?.hide()
+                                val intent = Intent(context, SettingsActivity::class.java)
+                                context.startActivity(intent)
+                            }) {
+                                Icon(Icons.Default.Settings, contentDescription = "Einstellungen", tint = MaterialTheme.colorScheme.primary)
+                            }
+                            IconButton(onClick = {
+                                keyboardController?.hide()
+                                chatViewModel.createNewChat()
+                            }) {
+                                Icon(Icons.Default.Add, contentDescription = "Neuer Chat", tint = MaterialTheme.colorScheme.primary)
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -248,17 +491,14 @@ fun MainScreen(
                 )
             }
         ) { paddingValues ->
-            // --- IMPROVED LAYOUT STRUCTURE ---
-            // We use a Column that fills the size and apply imePadding to the container
-            // to ensure the List and Input move together smoothly.
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
                     .background(MaterialTheme.colorScheme.background)
-                    .imePadding() 
+                    .imePadding()
             ) {
-                // Chat message list
+                // Chat message list container
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -272,8 +512,8 @@ fun MainScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(20.dp),
-                            contentPadding = PaddingValues(vertical = 24.dp)
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            contentPadding = PaddingValues(vertical = 16.dp)
                         ) {
                             items(
                                 items = uiState.chatHistory,
@@ -289,9 +529,42 @@ fun MainScreen(
                             }
                         }
                     }
+
+                    // Floating Scroll-To-Bottom Arrow Button
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(16.dp)
+                    ) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = !isAtBottom,
+                            enter = fadeIn() + scaleIn(),
+                            exit = fadeOut() + scaleOut()
+                        ) {
+                            SmallFloatingActionButton(
+                                onClick = {
+                                    autoScrollEnabled = true
+                                    scope.launch {
+                                        if (uiState.chatHistory.isNotEmpty() || uiState.isLoading) {
+                                            val targetIndex = if (uiState.isLoading) uiState.chatHistory.size else (uiState.chatHistory.size - 1).coerceAtLeast(0)
+                                            listState.animateScrollToItem(targetIndex)
+                                        }
+                                    }
+                                },
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                                shape = CircleShape
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Nach unten scrollen"
+                                )
+                            }
+                        }
+                    }
                 }
 
-                // --- HIGH-END INPUT BAR ---
+                // Input Bar
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -346,14 +619,14 @@ fun MainScreen(
                                     .size(48.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (textInput.isNotBlank()) MaterialTheme.colorScheme.primary 
+                                        if (textInput.isNotBlank()) MaterialTheme.colorScheme.primary
                                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
                                     )
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.Send,
                                     contentDescription = "Senden",
-                                    tint = if (textInput.isNotBlank()) MaterialTheme.colorScheme.onPrimary 
+                                    tint = if (textInput.isNotBlank()) MaterialTheme.colorScheme.onPrimary
                                            else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -365,143 +638,100 @@ fun MainScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun MessageBubble(message: ChatMessage) {
-    val isUser = message.isUser
-    val alignment = if (isUser) Alignment.End else Alignment.Start
-    
-    // --- HIGH-END BUBBLE DESIGN ---
-    val bubbleBackground = if (isUser) {
-        Brush.linearGradient(
-            colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f), MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-        )
-    }
+fun DrawerSessionItem(
+    session: ChatSession,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onRename: () -> Unit,
+    onTogglePin: () -> Unit,
+    onMoveFolder: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
 
-    val textColor = if (isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-    val shape = if (isUser) {
-        RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp)
-    } else {
-        RoundedCornerShape(20.dp, 20.dp, 20.dp, 4.dp)
-    }
-
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalAlignment = alignment
-    ) {
-        if (!isUser) {
-            Text(
-                text = message.senderName,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (isSelected)
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                else
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
             )
-        }
-
-        Box(
-            modifier = Modifier
-                .widthIn(max = 320.dp)
-                .clip(shape)
-                .background(bubbleBackground)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .shadow(if (isUser) 4.dp else 0.dp, shape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { menuExpanded = true }
+            )
+            .padding(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = message.text,
-                color = textColor,
-                fontSize = 16.sp,
-                lineHeight = 24.sp
-            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (session.isPinned) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = "Angepinnt",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(
+                    text = session.title,
+                    maxLines = 1,
+                    color = if (isSelected)
+                        MaterialTheme.colorScheme.primary
+                    else
+                        MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Umbenennen") },
+                    onClick = {
+                        menuExpanded = false
+                        onRename()
+                    },
+                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (session.isPinned) "Loslösen" else "Anpinnen") },
+                    onClick = {
+                        menuExpanded = false
+                        onTogglePin()
+                    },
+                    leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                )
+                DropdownMenuItem(
+                    text = { Text("In Ordner verschieben") },
+                    onClick = {
+                        menuExpanded = false
+                        onMoveFolder()
+                    },
+                    leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                )
+                DropdownMenuItem(
+                    text = { Text("Löschen", color = MaterialTheme.colorScheme.error) },
+                    onClick = {
+                        menuExpanded = false
+                        onDelete()
+                    },
+                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
+                )
+            }
         }
-    }
-}
-
-@Composable
-fun ChatEmptyState() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            modifier = Modifier
-                .size(100.dp)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "J",
-                style = MaterialTheme.typography.displayMedium,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        Spacer(modifier = Modifier.height(24.dp))
-        Text(
-            text = "JARVIS",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.ExtraBold,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Wie kann ich dir heute helfen?",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-@Composable
-fun ThinkingAnimation() {
-    val infiniteTransition = rememberInfiniteTransition(label = "thinking")
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "alpha"
-    )
-
-    val scale by infiniteTransition.animateFloat(
-        initialValue = 0.8f,
-        targetValue = 1.1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "scale"
-    )
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(12.dp)
-                .scale(scale)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = alpha))
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = "JARVIS denkt nach...",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
-            fontWeight = FontWeight.Medium
-        )
     }
 }

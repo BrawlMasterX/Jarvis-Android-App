@@ -69,7 +69,36 @@ class LlamaCppChatEngine(private val modelPath: String) : ChatEngine {
     }.flowOn(Dispatchers.IO)
 
     private fun constructPrompt(messages: List<ChatMessage>): String {
-        return messages.joinToString("\n") { msg ->
+        val maxPromptChars = 80000 // Safely fits within 32k token context
+        val currentMessages = messages.toList()
+        if (currentMessages.isEmpty()) return ""
+
+        val totalChars = currentMessages.sumOf { it.text.length }
+        if (totalChars <= maxPromptChars) {
+            return currentMessages.joinToString("\n") { msg ->
+                if (msg.isUser) "User: ${msg.text}" else "${msg.senderName}: ${msg.text}"
+            }
+        }
+
+        // Sliding window: Keep first message (initial instruction/context) and latest messages that fit
+        val firstMsg = currentMessages.firstOrNull()
+        val resultList = mutableListOf<ChatMessage>()
+        if (firstMsg != null && firstMsg.isUser) {
+            resultList.add(firstMsg)
+        }
+
+        val remaining = currentMessages.drop(if (firstMsg != null && firstMsg.isUser) 1 else 0)
+        val recentMessages = mutableListOf<ChatMessage>()
+        var accChars = resultList.sumOf { it.text.length }
+
+        for (msg in remaining.reversed()) {
+            if (accChars + msg.text.length > maxPromptChars) break
+            recentMessages.add(0, msg)
+            accChars += msg.text.length
+        }
+
+        resultList.addAll(recentMessages)
+        return resultList.joinToString("\n") { msg ->
             if (msg.isUser) "User: ${msg.text}" else "${msg.senderName}: ${msg.text}"
         }
     }

@@ -2,6 +2,7 @@ package com.example.jarvis
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.jarvis.domain.usecase.SendMessageUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -20,7 +21,7 @@ data class ChatUiState(
 @HiltViewModel
 class ChatViewModel @Inject constructor(
     private val modelManager: ModelManager,
-    private val sessionManager: SessionManager
+    private val sendMessageUseCase: SendMessageUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChatUiState())
@@ -73,53 +74,17 @@ class ChatViewModel @Inject constructor(
         val currentSession = _uiState.value.activeSession ?: createNewChat()
         if (text.isBlank()) return
 
-        // 1. User Nachricht hinzufügen
-        val userMsg = ChatMessage(text = text, isUser = true, senderName = "Du")
-        currentSession.messages.add(userMsg)
-        
-        // Auto-Titel Logik
-        if (currentSession.title == "Neuer Chat" || currentSession.title == "Chat") {
-            currentSession.title = text.take(25) + (if (text.length > 25) "..." else "")
-        }
-        currentSession.lastUpdated = System.currentTimeMillis()
-        sessionManager.updateSession(currentSession)
-        onSessionUpdated()
-
-        _uiState.update { it.copy(activeSession = currentSession, chatHistory = currentSession.messages.toList()) }
-
-        // 2. KI Nachricht vorbereiten (Streaming)
-        val activeModelName = modelManager.getLocalModelName() ?: "Simulations-KI"
-        var aiMsg = ChatMessage(text = "", isUser = false, senderName = "KI ($activeModelName)")
-        currentSession.messages.add(aiMsg)
-        
-        _uiState.update { it.copy(chatHistory = currentSession.messages.toList()) }
-
-        // 3. Streaming starten
         viewModelScope.launch {
-            try {
-                modelManager.chatStream(currentSession.messages.toList()).collect { token ->
-                    val index = currentSession.messages.indexOfFirst { it.id == aiMsg.id }
-                    aiMsg = aiMsg.copy(text = aiMsg.text + token)
-                    if (index != -1) {
-                        currentSession.messages[index] = aiMsg
-                    } else {
-                        currentSession.messages.add(aiMsg)
-                    }
-                    _uiState.update { it.copy(chatHistory = currentSession.messages.toList()) }
-                }
-                currentSession.lastUpdated = System.currentTimeMillis()
-                sessionManager.updateSession(currentSession)
-                onSessionUpdated()
-            } catch (e: Exception) {
-                val index = currentSession.messages.indexOfFirst { it.id == aiMsg.id }
-                aiMsg = aiMsg.copy(text = "Fehler: ${e.message}")
-                if (index != -1) {
-                    currentSession.messages[index] = aiMsg
-                } else {
-                    currentSession.messages.add(aiMsg)
-                }
-                _uiState.update { it.copy(chatHistory = currentSession.messages.toList()) }
-            }
+            sendMessageUseCase.execute(
+                scope = viewModelScope,
+                currentSession = currentSession,
+                text = text,
+                onSessionUpdated = onSessionUpdated,
+                onUiStateUpdate = { newState ->
+                    _uiState.value = newState
+                },
+                initialUiState = _uiState.value
+            )
         }
     }
 

@@ -27,4 +27,23 @@ class SessionViewModel @Inject constructor(
         sessionManager.deleteSession(sessionId)
         refreshSessionList()
     }
+
+    fun renameSession(sessionId: String, newTitle: String) {
+        sessionManager.updateSessionTitle(sessionId, newTitle)
+        refreshSessionList()
+    }
+
+    fun togglePin(sessionId: String) {
+        sessionManager.togglePinSession(sessionId)
+        refreshSessionList()
+    }
+
+    fun moveToFolder(sessionId: String, folderName: String?) {
+        sessionManager.moveSessionToFolder(sessionId, folderName)
+        refreshSessionList()
+    }
+
+    fun getFolders(): List<String> {
+        return sessionManager.getSessions().mapNotNull { it.folder }.distinct().sorted()
+    }
 }

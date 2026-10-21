@@ -2,14 +2,12 @@ package com.example.jarvis.domain.usecase
 
 import com.example.jarvis.ChatMessage
 import com.example.jarvis.ChatSession
+import com.example.jarvis.ChatUiState
 import com.example.jarvis.ModelManager
 import com.example.jarvis.SessionManager
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import com.example.jarvis.ui.components.parseThinkTag
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -18,82 +16,125 @@ import javax.inject.Inject
  */
 class SendMessageUseCase @Inject constructor(
     private val modelManager: ModelManager,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    private val titleGenerator: ChatTitleGenerator
 ) {
-    // We need a scope for the streaming process. 
-    // In a real app, this might be passed in or managed by the ViewModel.
-    // For now, we'll use a scope that is tied to the lifecycle of the operation.
-    
+
     suspend fun execute(
         scope: CoroutineScope,
         currentSession: ChatSession,
         text: String,
         onSessionUpdated: () -> Unit,
-        onUiStateUpdate: (com.example.jarvis.ChatUiState) -> Unit,
-        initialUiState: com.example.jarvis.ChatUiState
+        onUiStateUpdate: (ChatUiState) -> Unit,
+        initialUiState: ChatUiState
     ) {
         if (text.isBlank()) return
 
+        fun safeGetMessages(): List<ChatMessage> {
+            return synchronized(currentSession.messages) {
+                currentSession.messages.toList()
+            }
+        }
+
         // 1. Add User Message
         val userMsg = ChatMessage(text = text, isUser = true, senderName = "Du")
-        currentSession.messages.add(userMsg)
-        
-        // Auto-Title logic
-        if (currentSession.title == "Neuer Chat" || currentSession.title == "Chat") {
-            currentSession.title = text.take(25) + (if (text.length > 25) "..." else "")
+        synchronized(currentSession.messages) {
+            currentSession.messages.add(userMsg)
         }
+
         currentSession.lastUpdated = System.currentTimeMillis()
         sessionManager.updateSession(currentSession)
         onSessionUpdated()
 
-        // Update UI with user message
+        // Update UI with user message and set isLoading = true while waiting for AI response
         onUiStateUpdate(initialUiState.copy(
             activeSession = currentSession,
-            chatHistory = currentSession.messages.toList()
+            chatHistory = safeGetMessages(),
+            isLoading = true
         ))
 
         // 2. Prepare AI Message (Streaming)
         val activeModelName = modelManager.getLocalModelName() ?: "Simulations-KI"
         var aiMsg = ChatMessage(text = "", isUser = false, senderName = "KI ($activeModelName)")
-        currentSession.messages.add(aiMsg)
-        
-        // Update UI with empty AI message
-        onUiStateUpdate(initialUiState.copy(
-            chatHistory = currentSession.messages.toList()
-        ))
+        var rawAccumulated = ""
+
+        val contextMessages = safeGetMessages() // send context including user msg
 
         // 3. Start Streaming
         try {
-            modelManager.chatStream(currentSession.messages).collect { token ->
+            modelManager.chatStream(contextMessages).collect { token ->
+                rawAccumulated += token
+                val (extractedThought, extractedText) = parseThinkTag(rawAccumulated)
+
+                aiMsg = aiMsg.copy(
+                    text = extractedText,
+                    thought = extractedThought
+                )
+
+                synchronized(currentSession.messages) {
+                    val index = currentSession.messages.indexOfFirst { it.id == aiMsg.id }
+                    if (index != -1) {
+                        currentSession.messages[index] = aiMsg
+                    } else {
+                        currentSession.messages.add(aiMsg)
+                    }
+                }
+
+                onUiStateUpdate(initialUiState.copy(
+                    activeSession = currentSession,
+                    chatHistory = safeGetMessages(),
+                    isLoading = false
+                ))
+            }
+
+            // Complete stream & persist final session state
+            currentSession.lastUpdated = System.currentTimeMillis()
+            sessionManager.updateSession(currentSession)
+            onSessionUpdated()
+
+            onUiStateUpdate(initialUiState.copy(
+                activeSession = currentSession,
+                chatHistory = safeGetMessages(),
+                isLoading = false
+            ))
+
+            // 4. Trigger Title Generation if needed
+            if (currentSession.title == "Neuer Chat" || currentSession.title == "Chat") {
+                scope.launch {
+                    val newTitle = titleGenerator.generate(safeGetMessages())
+                    currentSession.title = newTitle
+                    currentSession.lastUpdated = System.currentTimeMillis()
+                    sessionManager.updateSession(currentSession)
+                    onSessionUpdated()
+                    onUiStateUpdate(initialUiState.copy(
+                        activeSession = currentSession,
+                        chatHistory = safeGetMessages(),
+                        isLoading = false
+                    ))
+                }
+            }
+
+        } catch (e: Exception) {
+            val errorText = if (aiMsg.text.isNotBlank()) aiMsg.text + "\n[Fehler: ${e.message}]" else "Fehler: ${e.message}"
+            aiMsg = aiMsg.copy(text = errorText)
+            synchronized(currentSession.messages) {
                 val index = currentSession.messages.indexOfFirst { it.id == aiMsg.id }
-                aiMsg = aiMsg.copy(text = aiMsg.text + token)
-                
                 if (index != -1) {
                     currentSession.messages[index] = aiMsg
                 } else {
                     currentSession.messages.add(aiMsg)
                 }
-                
-                onUiStateUpdate(initialUiState.copy(
-                    chatHistory = currentSession.messages.toList()
-                ))
             }
-            
-            // Finalize AI message
+
+            // Persist the error message too
             currentSession.lastUpdated = System.currentTimeMillis()
             sessionManager.updateSession(currentSession)
             onSessionUpdated()
-            
-        } catch (e: Exception) {
-            val index = currentSession.messages.indexOfFirst { it.id == aiMsg.id }
-            aiMsg = aiMsg.copy(text = "Fehler: ${e.message}")
-            if (index != -1) {
-                currentSession.messages[index] = aiMsg
-            } else {
-                currentSession.messages.add(aiMsg)
-            }
+
             onUiStateUpdate(initialUiState.copy(
-                chatHistory = currentSession.messages.toList()
+                activeSession = currentSession,
+                chatHistory = safeGetMessages(),
+                isLoading = false
             ))
         }
     }
