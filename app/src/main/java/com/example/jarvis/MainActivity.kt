@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -421,6 +422,22 @@ fun MainScreen(
                             }
                         }
                     }
+                    // 2. DER UNTERE TEIL (Einstellungen, Profil, etc.)
+                    HorizontalDivider() // Eine feine Linie zur Trennung
+
+                    ListItem(
+                        headlineContent = { Text("Einstellungen") },
+                        leadingContent = { Icon(Icons.Default.Settings, contentDescription = null) },
+                        modifier = Modifier.clickable {                                 keyboardController?.hide()
+                            val intent = Intent(context, SettingsActivity::class.java)
+                            context.startActivity(intent)
+                        }
+                    )
+
+
+                    // Ein bisschen Abstand zum unteren Bildschirmrand
+                    Spacer(modifier = Modifier.height(16.dp))
+
                 }
             }
         }
@@ -466,13 +483,6 @@ fun MainScreen(
                     },
                     actions = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = {
-                                keyboardController?.hide()
-                                val intent = Intent(context, SettingsActivity::class.java)
-                                context.startActivity(intent)
-                            }) {
-                                Icon(Icons.Default.Settings, contentDescription = "Einstellungen", tint = MaterialTheme.colorScheme.primary)
-                            }
                             IconButton(onClick = {
                                 keyboardController?.hide()
                                 chatViewModel.createNewChat()
