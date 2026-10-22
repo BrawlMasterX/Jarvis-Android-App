@@ -1,17 +1,15 @@
 package com.example.jarvis
 
-import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,18 +22,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,15 +40,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.launch
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.jarvis.ui.components.ChatEmptyState
 import com.example.jarvis.ui.components.MessageBubble
 import com.example.jarvis.ui.components.ThinkingAnimation
 import com.example.jarvis.ui.theme.JarvisTheme
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -76,13 +74,15 @@ fun MainScreen(
 ) {
     val uiState by chatViewModel.uiState.collectAsState()
     val sessions by sessionViewModel.sessions.collectAsState()
-    val modelName by chatViewModel.modelName.collectAsState()
+    val currentModel by chatViewModel.currentModel.collectAsState()
+    val availableModels by chatViewModel.availableModels.collectAsState()
 
     // Ruft die reine UI-Funktion mit echten Daten auf
     MainContent(
         uiState = uiState,
         sessions = sessions,
-        modelName = modelName,
+        currentModel = currentModel,
+        availableModels = availableModels,
         onSendMessage = { text ->
             chatViewModel.sendMessage(text) { sessionViewModel.refreshSessionList() }
         },
@@ -94,8 +94,7 @@ fun MainScreen(
         onDeleteSession = { id -> sessionViewModel.deleteSession(id) },
         onSwitchToSimulation = { chatViewModel.switchToSimulation() },
         onSwitchModel = { path -> chatViewModel.switchModel(path) },
-        getFolders = { sessionViewModel.getFolders() },
-
+        getFolders = { sessionViewModel.getFolders() }
     )
 }
 
@@ -103,9 +102,10 @@ fun MainScreen(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MainContent(
-    uiState: ChatUiState, // Ersetze dies durch deinen echten State-Typen
+    uiState: ChatUiState,
     sessions: List<ChatSession>,
-    modelName: String?,
+    currentModel: ModelInfo,
+    availableModels: List<ModelInfo>,
     onSendMessage: (String) -> Unit,
     onCreateNewChat: () -> Unit,
     onLoadSession: (ChatSession) -> Unit,
@@ -126,6 +126,9 @@ fun MainContent(
     val listState = rememberLazyListState()
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
+    // Model selection sheet
+    var showModelSelectionSheet by remember { mutableStateOf(false) }
+
     // Dialog & UI states for Session management
     var sessionToRename by remember { mutableStateOf<ChatSession?>(null) }
     var sessionToMoveFolder by remember { mutableStateOf<ChatSession?>(null) }
@@ -138,20 +141,6 @@ fun MainContent(
         val activeFolder = uiState.activeSession?.folder
         if (activeFolder != null) {
             expandedFolders = expandedFolders + activeFolder
-        }
-    }
-
-    val modelSelectionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            val modelPath = result.data?.getStringExtra("SELECTED_MODEL_PATH")
-            val selectSimulation = result.data?.getBooleanExtra("SELECT_SIMULATION", false) ?: false
-            if (selectSimulation) {
-                onSwitchToSimulation()
-            } else if (modelPath != null) {
-                onSwitchModel(modelPath)
-            }
         }
     }
 
@@ -273,7 +262,163 @@ fun MainContent(
             }
         )
     }
-    //Sidebar
+
+    // Professional Model Selection Sheet
+    if (showModelSelectionSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showModelSelectionSheet = false },
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = "Modell auswählen",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Wähle das aktive KI-Modell für deine Anfragen",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                if (availableModels.isEmpty()) {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Keine eigenen Modelle geladen",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Lade ein GGUF-Modell in der Model Library herunter oder hoch.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.heightIn(max = 360.dp)
+                    ) {
+                        items(availableModels, key = { it.id }) { model ->
+                            val isSelected = currentModel.id == model.id
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.surfaceVariant,
+                                border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .clickable {
+                                        onSwitchModel(model.path)
+                                        showModelSelectionSheet = false
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = model.displayName,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (model.formattedSize.isNotBlank()) {
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = "• ${model.formattedSize}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+
+                                        if (!model.description.isNullOrBlank()) {
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = model.description,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+
+                                        // Capability Badges
+                                        if (model.supportsThinking || model.supportsFileUploads || model.supportsVision) {
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (model.supportsThinking) {
+                                                    CapabilityChip(text = "🧠 Thinking")
+                                                }
+                                                if (model.supportsFileUploads) {
+                                                    CapabilityChip(text = "📁 Uploads")
+                                                }
+                                                if (model.supportsVision) {
+                                                    CapabilityChip(text = "👁️ Vision")
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (isSelected) {
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "Aktiv",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Button(
+                    onClick = {
+                        showModelSelectionSheet = false
+                        context.startActivity(Intent(context, ModelLibraryActivity::class.java))
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                ) {
+                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Model Library öffnen", fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Sidebar
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -305,7 +450,7 @@ fun MainContent(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(16.dp)
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
@@ -350,12 +495,12 @@ fun MainContent(
                                         newTitleInput = session.title
                                         sessionToRename = session
                                     },
-                                    onTogglePin = {onTogglePin(session.id) },
+                                    onTogglePin = { onTogglePin(session.id) },
                                     onMoveFolder = {
                                         newFolderInput = session.folder ?: ""
                                         sessionToMoveFolder = session
                                     },
-                                    onDelete = {onDeleteSession(session.id) }
+                                    onDelete = { onDeleteSession(session.id) }
                                 )
                             }
                         }
@@ -371,7 +516,7 @@ fun MainContent(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(12.dp))
                                             .clickable {
                                                 expandedFolders = if (isExpanded) {
                                                     expandedFolders - folderName
@@ -459,22 +604,22 @@ fun MainContent(
                             }
                         }
                     }
-                    // 2. DER UNTERE TEIL (Einstellungen, Profil, etc.)
-                    HorizontalDivider() // Eine feine Linie zur Trennung
+
+                    HorizontalDivider()
 
                     ListItem(
                         headlineContent = { Text("Einstellungen") },
                         leadingContent = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        modifier = Modifier.clickable {                                 keyboardController?.hide()
-                            val intent = Intent(context, SettingsActivity::class.java)
-                            context.startActivity(intent)
-                        }
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                keyboardController?.hide()
+                                val intent = Intent(context, SettingsActivity::class.java)
+                                context.startActivity(intent)
+                            }
                     )
 
-
-                    // Ein bisschen Abstand zum unteren Bildschirmrand
                     Spacer(modifier = Modifier.height(16.dp))
-
                 }
             }
         }
@@ -483,31 +628,53 @@ fun MainContent(
             topBar = {
                 TopAppBar(
                     title = {
-                        val displayName = if (modelName != null) "KI: $modelName" else "Simulations-Modus"
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                .clickable {
-                                    keyboardController?.hide()
-                                    val intent = Intent(context, ModelLibraryActivity::class.java)
-                                    modelSelectionLauncher.launch(intent)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        val displayName = if (currentModel.isSimulation) "Simulations-Modus" else "KI: ${currentModel.displayName}"
+
+                        Box(
+                            modifier = Modifier.wrapContentSize(Alignment.TopStart)
                         ) {
-                            Box(
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                                tonalElevation = 2.dp,
                                 modifier = Modifier
-                                    .size(8.dp)
-                                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = displayName,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        keyboardController?.hide()
+                                        showModelSelectionSheet = true
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (currentModel.isSimulation)
+                                                    MaterialTheme.colorScheme.secondary
+                                                else
+                                                    MaterialTheme.colorScheme.primary
+                                            )
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = displayName,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Modell auswählen",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     },
                     navigationIcon = {
@@ -679,11 +846,28 @@ fun MainContent(
     }
 }
 
+@Composable
+fun CapabilityChip(text: String) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 fun MainScreenPreview() {
     JarvisTheme {
-        val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed) //mit closed open die sidebar in der preview öffnen
+        val drawerState = rememberDrawerState(initialValue = DrawerValue.Open)
         MainContent(
             uiState = ChatUiState(
                 chatHistory = listOf(
@@ -696,7 +880,11 @@ fun MainScreenPreview() {
                 ChatSession(id = "1", title = "Wichtiger Chat", isPinned = true),
                 ChatSession(id = "2", title = "Projekt Jarvis", folder = "Arbeit")
             ),
-            modelName = "Simulation",
+            currentModel = ModelInfo.SIMULATION,
+            availableModels = listOf(
+                ModelInfo(id = "1", name = "Llama-3-8B", path = "/path/1", supportsThinking = true),
+                ModelInfo(id = "2", name = "Mistral-7B", path = "/path/2", supportsFileUploads = true)
+            ),
             onSendMessage = {},
             onCreateNewChat = {},
             onLoadSession = {},
@@ -728,7 +916,7 @@ fun DrawerSessionItem(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 if (isSelected)
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)

@@ -7,45 +7,92 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
-import dagger.hilt.android.AndroidEntryPoint
-import javax.inject.Inject
 import com.example.jarvis.ui.theme.JarvisTheme
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
-import java.io.File
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class ModelLibraryActivity : ComponentActivity() {
 
     @Inject
     lateinit var modelManager: ModelManager
-    private val modelPathsState = mutableStateListOf<String>()
+
+    // Pending import configuration
+    private var pendingImportName: String? = null
+    private var pendingImportDesc: String? = null
+    private var pendingImportThinking: Boolean = false
+    private var pendingImportFiles: Boolean = false
+    private var pendingImportVision: Boolean = false
+
+    private val importProgressState = mutableFloatStateOf(-1f)
+    private val isImportingState = mutableStateOf(false)
+    private val importFileNameState = mutableStateOf("")
 
     private val fileSelector = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK && result.data != null) {
             val uri = result.data?.data
-            uri?.let {
-                if (modelManager.validateModelFile(it)) {
+            uri?.let { selectedUri ->
+                if (modelManager.validateModelFile(selectedUri)) {
+                    val fileName = modelManager.getFileName(selectedUri)
+                    importFileNameState.value = fileName
+                    isImportingState.value = true
+                    importProgressState.floatValue = 0f
+
                     lifecycleScope.launch {
-                        val success = modelManager.saveModelUri(it)
+                        val success = modelManager.saveModelUri(
+                            uri = selectedUri,
+                            customName = pendingImportName,
+                            description = pendingImportDesc,
+                            supportsThinking = pendingImportThinking,
+                            supportsFileUploads = pendingImportFiles,
+                            supportsVision = pendingImportVision,
+                            onProgress = { progress ->
+                                importProgressState.floatValue = progress
+                            }
+                        )
+
+                        isImportingState.value = false
+                        importProgressState.floatValue = -1f
+
                         if (success) {
-                            refreshList()
-                            Toast.makeText(this@ModelLibraryActivity, "Modell geladen!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this@ModelLibraryActivity, "Modell erfolgreich geladen!", Toast.LENGTH_SHORT).show()
+                            navigateToMainActivity()
                         } else {
                             Toast.makeText(this@ModelLibraryActivity, "Modellname bereits vergeben!", Toast.LENGTH_LONG).show()
                         }
                     }
+                } else {
+                    Toast.makeText(this@ModelLibraryActivity, "Ungültige Datei! Bitte .gguf/.bin wählen.", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -54,112 +101,332 @@ class ModelLibraryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        refreshList()
 
         setContent {
+            val availableModels by modelManager.availableModels.collectAsState()
+            val currentModel by modelManager.currentModel.collectAsState()
+
             JarvisTheme {
-                ModelLibraryScreen(
-                    modelPaths = modelPathsState,
-                    onAddClick = {
-                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                            type = "*/*"
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                        }
-                        fileSelector.launch(intent)
-                    },
-                    onDeleteModel = { path ->
-                        modelManager.removeModel(path)
-                        refreshList()
-                        Toast.makeText(this@ModelLibraryActivity, "Gelöscht", Toast.LENGTH_SHORT).show()
-                    },
-                    onSelectModel = { path ->
-                        val resultIntent = Intent().apply {
-                            if (path == null) {
-                                putExtra("SELECT_SIMULATION", true)
-                            } else {
-                                putExtra("SELECTED_MODEL_PATH", path)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ModelLibraryScreen(
+                        availableModels = availableModels,
+                        currentModel = currentModel,
+                        onRequestFileSelection = { name, desc, thinking, files, vision ->
+                            pendingImportName = name
+                            pendingImportDesc = desc
+                            pendingImportThinking = thinking
+                            pendingImportFiles = files
+                            pendingImportVision = vision
+
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                type = "*/*"
+                                addCategory(Intent.CATEGORY_OPENABLE)
                             }
-                        }
-                        setResult(RESULT_OK, resultIntent)
-                        finish()
+                            fileSelector.launch(intent)
+                        },
+                        onDeleteModel = { modelInfo ->
+                            modelManager.removeModel(modelInfo.path)
+                            Toast.makeText(this@ModelLibraryActivity, "Gelöscht", Toast.LENGTH_SHORT).show()
+                        },
+                        onUpdateModelMetadata = { path, name, desc, thinking, files, vision ->
+                            modelManager.updateModelMetadata(path, name, desc, thinking, files, vision)
+                            Toast.makeText(this@ModelLibraryActivity, "Modell aktualisiert", Toast.LENGTH_SHORT).show()
+                        },
+                        onSelectModel = { modelInfo ->
+                            lifecycleScope.launch {
+                                if (modelInfo.isSimulation) {
+                                    modelManager.switchToSimulation()
+                                    Toast.makeText(this@ModelLibraryActivity, "Simulation ausgewählt", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    modelManager.switchModel(modelInfo.path)
+                                    Toast.makeText(this@ModelLibraryActivity, "Modell '${modelInfo.displayName}' ausgewählt", Toast.LENGTH_SHORT).show()
+                                }
+                                navigateToMainActivity()
+                            }
+                        },
+                        onBackClick = { finish() }
+                    )
+
+                    // Import Progress Dialog
+                    if (isImportingState.value) {
+                        ImportProgressDialog(
+                            fileName = importFileNameState.value,
+                            progress = importProgressState.floatValue
+                        )
                     }
-                )
+                }
             }
         }
     }
 
-    private fun refreshList() {
-        modelPathsState.clear()
-        modelPathsState.addAll(modelManager.getSavedModelPaths())
+    private fun navigateToMainActivity() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        startActivity(intent)
+        finish()
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelLibraryScreen(
-    modelPaths: List<String>,
-    onAddClick: () -> Unit,
-    onDeleteModel: (String) -> Unit,
-    onSelectModel: (String?) -> Unit
+    availableModels: List<ModelInfo>,
+    currentModel: ModelInfo,
+    onRequestFileSelection: (String?, String?, Boolean, Boolean, Boolean) -> Unit,
+    onDeleteModel: (ModelInfo) -> Unit,
+    onUpdateModelMetadata: (String, String?, String?, Boolean, Boolean, Boolean) -> Unit,
+    onSelectModel: (ModelInfo) -> Unit,
+    onBackClick: () -> Unit
 ) {
-    var showDeleteDialog by remember { mutableStateOf<String?>(null) }
+    var modelToDelete by remember { mutableStateOf<ModelInfo?>(null) }
+    var modelToEdit by remember { mutableStateOf<ModelInfo?>(null) }
+    var showAddModelSheet by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Model Library") }
+            CenterAlignedTopAppBar(
+                title = {
+                    Text(
+                        "Model Library",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBackClick) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                    }
+                },
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.primary
+                )
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = onAddClick) {
-                Icon(Icons.Default.Add, contentDescription = "Add Model")
+            FloatingActionButton(
+                onClick = { showAddModelSheet = true },
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Modell hinzufügen")
             }
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 // Simulation Item
                 item {
-                    ListItem(
-                        headlineContent = { Text("Simulation (Prototyp)") },
-                        modifier = Modifier.clickable { onSelectModel(null) }
-                    )
+                    val isSelected = currentModel.isSimulation
+                    ElevatedCard(
+                        colors = CardDefaults.elevatedCardColors(
+                            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
+                        ),
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.clickable { modelToEdit = null }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Star,
+                                contentDescription = null,
+                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Simulation",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    "Prototyp-Modus ohne GGUF Modell",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+
+                            // Auswählen-Button (Hacken)
+                            IconButton(
+                                onClick = { onSelectModel(ModelInfo.SIMULATION) },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                            ) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = "Simulation auswählen",
+                                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Model Items
-                itemsIndexed(modelPaths) { _, path ->
-                    val fileName = File(path).name.substringBeforeLast(".")
-                    ListItem(
-                        headlineContent = { Text(fileName) },
-                        trailingContent = {
-                            IconButton(onClick = { showDeleteDialog = path }) {
+                items(availableModels, key = { it.id }) { modelInfo ->
+                    val isSelected = currentModel.id == modelInfo.id
+                    ElevatedCard(
+                        colors = CardDefaults.elevatedCardColors(
+                            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.clickable { modelToEdit = modelInfo }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "Delete",
-                                    tint = MaterialTheme.colorScheme.error
+                                    Icons.Default.Info,
+                                    contentDescription = null,
+                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = modelInfo.displayName,
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    if (modelInfo.formattedSize.isNotBlank()) {
+                                        Text(
+                                            text = modelInfo.formattedSize,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                // Bearbeiten Button
+                                IconButton(onClick = { modelToEdit = modelInfo }) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "Bearbeiten",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(4.dp))
+
+                                // Auswählen-Button (Hacken)
+                                IconButton(
+                                    onClick = { onSelectModel(modelInfo) },
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isSelected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.surfaceVariant
+                                        )
+                                ) {
+                                    Icon(
+                                        Icons.Default.Check,
+                                        contentDescription = "Modell auswählen",
+                                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (!modelInfo.description.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = modelInfo.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        },
-                        modifier = Modifier.clickable { onSelectModel(path) }
-                    )
+
+                            // Capability Badges
+                            if (modelInfo.supportsThinking || modelInfo.supportsFileUploads || modelInfo.supportsVision) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (modelInfo.supportsThinking) {
+                                        CapabilityChip(text = "🧠 Thinking")
+                                    }
+                                    if (modelInfo.supportsFileUploads) {
+                                        CapabilityChip(text = "📁 Uploads")
+                                    }
+                                    if (modelInfo.supportsVision) {
+                                        CapabilityChip(text = "👁️ Vision")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            if (showDeleteDialog != null) {
+            // Edit Bottom Sheet
+            if (modelToEdit != null) {
+                EditModelBottomSheet(
+                    model = modelToEdit!!,
+                    onDismiss = { modelToEdit = null },
+                    onDeleteRequest = {
+                        val toDelete = modelToEdit
+                        modelToEdit = null
+                        modelToDelete = toDelete
+                    },
+                    onSave = { customName, desc, thinking, files, vision ->
+                        onUpdateModelMetadata(
+                            modelToEdit!!.path,
+                            customName,
+                            desc,
+                            thinking,
+                            files,
+                            vision
+                        )
+                        modelToEdit = null
+                    }
+                )
+            }
+
+            // Add Model Sheet
+            if (showAddModelSheet) {
+                AddModelBottomSheet(
+                    onDismiss = { showAddModelSheet = false },
+                    onImportClick = { name, desc, thinking, files, vision ->
+                        showAddModelSheet = false
+                        onRequestFileSelection(name, desc, thinking, files, vision)
+                    }
+                )
+            }
+
+            // Delete Confirmation Dialog
+            if (modelToDelete != null) {
                 AlertDialog(
-                    onDismissRequest = { showDeleteDialog = null },
+                    onDismissRequest = { modelToDelete = null },
                     title = { Text("Modell löschen") },
-                    text = { Text("Möchtest du das Modell wirklich unwiderruflich löschen?") },
+                    text = { Text("Möchtest du '${modelToDelete?.displayName}' wirklich unwiderruflich löschen?") },
                     confirmButton = {
                         TextButton(onClick = {
-                            showDeleteDialog?.let { onDeleteModel(it) }
-                            showDeleteDialog = null
+                            modelToDelete?.let { onDeleteModel(it) }
+                            modelToDelete = null
                         }) {
-                            Text("Löschen")
+                            Text("Löschen", color = MaterialTheme.colorScheme.error)
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { showDeleteDialog = null }) {
+                        TextButton(onClick = { modelToDelete = null }) {
                             Text("Abbrechen")
                         }
                     }
@@ -169,16 +436,387 @@ fun ModelLibraryScreen(
     }
 }
 
-// 3. Die Vorschau mit Dummy-Daten für Android Studio
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditModelBottomSheet(
+    model: ModelInfo,
+    onDismiss: () -> Unit,
+    onDeleteRequest: () -> Unit,
+    onSave: (customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean) -> Unit
+) {
+    var customNameInput by remember { mutableStateOf(model.customName ?: "") }
+    var descriptionInput by remember { mutableStateOf(model.description ?: "") }
+    var supportsThinking by remember { mutableStateOf(model.supportsThinking) }
+    var supportsFileUploads by remember { mutableStateOf(model.supportsFileUploads) }
+    var supportsVision by remember { mutableStateOf(model.supportsVision) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        windowInsets = WindowInsets.ime
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 12.dp)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+        ) {
+            Text(
+                text = "Modell bearbeiten",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+            )
+            Text(
+                text = "Passe Name, Beschreibung und Fähigkeiten an",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            OutlinedTextField(
+                value = customNameInput,
+                onValueChange = { customNameInput = it },
+                label = { Text("Anzeigename") },
+                placeholder = { Text(model.name) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp)
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = descriptionInput,
+                onValueChange = { descriptionInput = it },
+                label = { Text("Beschreibung (optional)") },
+                placeholder = { Text("z. B. Gutes Modell für deutsche Sprache") },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp)
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Text(
+                text = "Fähigkeiten & Modus",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            SwitchRow(
+                title = "🧠 Denkprozess (<think>)",
+                subtitle = "Unterstützt Denkschritte / Reasoning (z. B. DeepSeek R1)",
+                checked = supportsThinking,
+                onCheckedChange = { supportsThinking = it }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            SwitchRow(
+                title = "📁 Datei-Uploads",
+                subtitle = "Kann Textinhalte aus Dateien verarbeiten",
+                checked = supportsFileUploads,
+                onCheckedChange = { supportsFileUploads = it }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            SwitchRow(
+                title = "👁️ Vision / Bilderkennung",
+                subtitle = "Multimodale Bildverarbeitung",
+                checked = supportsVision,
+                onCheckedChange = { supportsVision = it }
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Löschen Button in der Bearbeitung
+                OutlinedButton(
+                    onClick = onDeleteRequest,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Löschen", fontWeight = FontWeight.Bold)
+                }
+
+                Row {
+                    TextButton(onClick = onDismiss) {
+                        Text("Abbrechen")
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            onSave(
+                                customNameInput.ifBlank { null },
+                                descriptionInput.ifBlank { null },
+                                supportsThinking,
+                                supportsFileUploads,
+                                supportsVision
+                            )
+                        },
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text("Speichern", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddModelBottomSheet(
+    onDismiss: () -> Unit,
+    onImportClick: (name: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean) -> Unit
+) {
+    var nameInput by remember { mutableStateOf("") }
+    var descInput by remember { mutableStateOf("") }
+    var supportsThinking by remember { mutableStateOf(false) }
+    var supportsFileUploads by remember { mutableStateOf(false) }
+    var supportsVision by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        windowInsets = WindowInsets.ime
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 12.dp)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+        ) {
+            Text(
+                text = "Neues Modell importieren",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+            )
+            Text(
+                text = "Gib Daten ein und wähle anschließend eine .gguf-Datei",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it },
+                label = { Text("Anzeigename (optional)") },
+                placeholder = { Text("Standard: Dateiname") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp)
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = descInput,
+                onValueChange = { descInput = it },
+                label = { Text("Beschreibung (optional)") },
+                placeholder = { Text("z. B. Llama 3 8B Deutsch") },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp)
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Text(
+                text = "Fähigkeiten einstellen",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            SwitchRow(
+                title = "🧠 Denkprozess (<think>)",
+                subtitle = "Unterstützt Denkschritte / Reasoning",
+                checked = supportsThinking,
+                onCheckedChange = { supportsThinking = it }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            SwitchRow(
+                title = "📁 Datei-Uploads",
+                subtitle = "Verarbeitet Dateien im Chat",
+                checked = supportsFileUploads,
+                onCheckedChange = { supportsFileUploads = it }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            SwitchRow(
+                title = "👁️ Vision",
+                subtitle = "Verarbeitet Bild-Dateien",
+                checked = supportsVision,
+                onCheckedChange = { supportsVision = it }
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Button(
+                onClick = {
+                    onImportClick(
+                        nameInput.ifBlank { null },
+                        descInput.ifBlank { null },
+                        supportsThinking,
+                        supportsFileUploads,
+                        supportsVision
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Datei auswählen & Importieren", fontWeight = FontWeight.Bold)
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+fun SwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange
+            )
+        }
+    }
+}
+
+@Composable
+fun ImportProgressDialog(
+    fileName: String,
+    progress: Float
+) {
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(48.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    strokeWidth = 4.dp
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Text(
+                    text = "Modell wird importiert...",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+
+                if (fileName.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = fileName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                if (progress >= 0f) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(CircleShape),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "${(progress * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(CircleShape)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 fun ModelLibraryScreenPreview() {
     JarvisTheme {
         ModelLibraryScreen(
-            modelPaths = listOf("/path/to/llama-3-8b.gguf", "/path/to/mistral-7b.gguf"),
-            onAddClick = {},
+            availableModels = listOf(
+                ModelInfo(id = "1", name = "llama-3-8b-instruct", customName = "Llama 3 Deutsch", path = "/path/1", sizeBytes = 4500000000L, supportsThinking = true),
+                ModelInfo(id = "2", name = "mistral-7b-v0.2", path = "/path/2", sizeBytes = 4100000000L, supportsFileUploads = true)
+            ),
+            currentModel = ModelInfo.SIMULATION,
+            onRequestFileSelection = { _, _, _, _, _ -> },
             onDeleteModel = {},
-            onSelectModel = {}
+            onUpdateModelMetadata = { _, _, _, _, _, _ -> },
+            onSelectModel = {},
+            onBackClick = {}
         )
     }
 }

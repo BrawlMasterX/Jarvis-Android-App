@@ -28,18 +28,98 @@ class ModelManager(private val context: Context) {
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private val _currentModel = MutableStateFlow<ModelInfo>(ModelInfo.SIMULATION)
+    val currentModel: StateFlow<ModelInfo> = _currentModel.asStateFlow()
+
+    private val _availableModels = MutableStateFlow<List<ModelInfo>>(emptyList())
+    val availableModels: StateFlow<List<ModelInfo>> = _availableModels.asStateFlow()
+
     private val managerScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var inactivityJob: Job? = null
     
     init {
+        refreshAvailableModels()
         loadPersistedModel()
     }
 
+    private fun getModelInfoForFile(file: File): ModelInfo {
+        val base = ModelInfo.fromFile(file)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = file.absolutePath.hashCode().toString()
+
+        val customName = prefs.getString("meta_name_$key", null)
+        val description = prefs.getString("meta_desc_$key", null)
+        val supportsThinking = prefs.getBoolean("meta_thinking_$key", false)
+        val supportsFileUploads = prefs.getBoolean("meta_files_$key", false)
+        val supportsVision = prefs.getBoolean("meta_vision_$key", false)
+
+        return base.copy(
+            customName = customName,
+            description = description,
+            supportsThinking = supportsThinking,
+            supportsFileUploads = supportsFileUploads,
+            supportsVision = supportsVision
+        )
+    }
+
+    fun getSavedModels(): List<ModelInfo> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val paths = prefs.getStringSet(KEY_ALL_MODELS, emptySet()) ?: emptySet()
+        return paths.mapNotNull { path ->
+            val file = File(path)
+            if (file.exists()) {
+                getModelInfoForFile(file)
+            } else {
+                null
+            }
+        }.sortedBy { it.displayName }
+    }
+
+    fun refreshAvailableModels() {
+        _availableModels.value = getSavedModels()
+    }
+
+    fun updateModelMetadata(
+        path: String,
+        customName: String?,
+        description: String?,
+        supportsThinking: Boolean,
+        supportsFileUploads: Boolean,
+        supportsVision: Boolean
+    ) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        val key = path.hashCode().toString()
+
+        if (!customName.isNullOrBlank()) editor.putString("meta_name_$key", customName.trim()) else editor.remove("meta_name_$key")
+        if (!description.isNullOrBlank()) editor.putString("meta_desc_$key", description.trim()) else editor.remove("meta_desc_$key")
+        editor.putBoolean("meta_thinking_$key", supportsThinking)
+        editor.putBoolean("meta_files_$key", supportsFileUploads)
+        editor.putBoolean("meta_vision_$key", supportsVision)
+        editor.apply()
+
+        refreshAvailableModels()
+
+        if (_currentModel.value.path == path) {
+            val file = File(path)
+            if (file.exists()) {
+                _currentModel.value = getModelInfoForFile(file)
+            }
+        }
+    }
+
     /**
-     * Speichert ein neues Modell. Dies ist eine suspend Funktion, damit sie 
-     * den UI-Thread während des Kopierens und Ladens nicht blockiert.
+     * Speichert ein neues Modell.
      */
-    suspend fun saveModelUri(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+    suspend fun saveModelUri(
+        uri: Uri,
+        customName: String? = null,
+        description: String? = null,
+        supportsThinking: Boolean = false,
+        supportsFileUploads: Boolean = false,
+        supportsVision: Boolean = false,
+        onProgress: ((Float) -> Unit)? = null
+    ): Boolean = withContext(Dispatchers.IO) {
         _isLoading.value = true
         try {
             val fileName = getFileName(uri)
@@ -52,26 +132,40 @@ class ModelManager(private val context: Context) {
                 return@withContext false
             }
 
-            val localFile = FileUtil.copyUriToInternalStorage(context, uri, fileName)
+            val localFile = FileUtil.copyUriToInternalStorage(context, uri, fileName, onProgress)
             
             if (localFile != null) {
                 val newPath = localFile.absolutePath
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 
-                // 1. Update die Liste aller Modelle
+                // 1. Update Metadaten falls angegeben
+                updateModelMetadata(
+                    path = newPath,
+                    customName = customName,
+                    description = description,
+                    supportsThinking = supportsThinking,
+                    supportsFileUploads = supportsFileUploads,
+                    supportsVision = supportsVision
+                )
+
+                // 2. Update die Liste aller Modelle
                 val allModels = prefs.getStringSet(KEY_ALL_MODELS, emptySet())?.toMutableSet() ?: mutableSetOf()
                 allModels.add(newPath)
                 
-                // 2. Setze dieses Modell als das zuletzt genutzte
+                // 3. Setze dieses Modell als das zuletzt genutzte
                 prefs.edit()
                     .putString(KEY_LAST_MODEL_PATH, newPath)
                     .putStringSet(KEY_ALL_MODELS, allModels)
                     .apply()
                 
-                // 3. Engine wechseln (schon im IO Context)
+                // 4. Engine wechseln (schon im IO Context)
                 localModelPath = newPath
                 chatEngine = LlamaCppChatEngine(newPath)
                 
+                val modelInfo = getModelInfoForFile(localFile)
+                _currentModel.value = modelInfo
+                refreshAvailableModels()
+
                 resetInactivityTimer()
                 Log.d(TAG, "Model saved and switched to: $newPath")
                 true
@@ -96,6 +190,16 @@ class ModelManager(private val context: Context) {
         val allModels = prefs.getStringSet(KEY_ALL_MODELS, emptySet())?.toMutableSet() ?: mutableSetOf()
         
         if (allModels.remove(path)) {
+            // Metadaten löschen
+            val key = path.hashCode().toString()
+            prefs.edit()
+                .remove("meta_name_$key")
+                .remove("meta_desc_$key")
+                .remove("meta_thinking_$key")
+                .remove("meta_files_$key")
+                .remove("meta_vision_$key")
+                .apply()
+
             // Datei vom Speicher löschen
             val file = File(path)
             if (file.exists()) {
@@ -106,6 +210,7 @@ class ModelManager(private val context: Context) {
             if (localModelPath == path) {
                 localModelPath = null
                 chatEngine = SimulatedChatEngine()
+                _currentModel.value = ModelInfo.SIMULATION
                 resetInactivityTimer()
             }
             
@@ -115,34 +220,53 @@ class ModelManager(private val context: Context) {
             }
             
             prefs.edit().putStringSet(KEY_ALL_MODELS, allModels).apply()
+            refreshAvailableModels()
             Log.d(TAG, "Model removed from list: $path")
         }
     }
 
     suspend fun switchModel(path: String) = withContext(Dispatchers.Default) {
-        if (localModelPath == path) return@withContext
+        if (localModelPath == path && !_currentModel.value.isSimulation) return@withContext
 
         _isLoading.value = true
         try {
-            localModelPath = path
-            chatEngine = LlamaCppChatEngine(path)
-            resetInactivityTimer()
-            Log.d(TAG, "Switched to model: $path")
+            val file = File(path)
+            if (file.exists()) {
+                localModelPath = path
+                chatEngine = LlamaCppChatEngine(path)
+                
+                val modelInfo = getModelInfoForFile(file)
+                _currentModel.value = modelInfo
+
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putString(KEY_LAST_MODEL_PATH, path).apply()
+
+                resetInactivityTimer()
+                Log.d(TAG, "Switched to model: $path")
+            } else {
+                Log.e(TAG, "Model file not found: $path")
+                switchToSimulation()
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to switch to model: $path", e)
             chatEngine = SimulatedChatEngine()
             localModelPath = null
+            _currentModel.value = ModelInfo.SIMULATION
         } finally {
             _isLoading.value = false
         }
     }
-
 
     suspend fun switchToSimulation() = withContext(Dispatchers.Default) {
         _isLoading.value = true
         try {
             localModelPath = null
             chatEngine = SimulatedChatEngine()
+            _currentModel.value = ModelInfo.SIMULATION
+
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().remove(KEY_LAST_MODEL_PATH).apply()
+
             resetInactivityTimer()
             Log.d(TAG, "Switched to Simulation mode")
         } catch (e: Exception) {
@@ -151,7 +275,6 @@ class ModelManager(private val context: Context) {
             _isLoading.value = false
         }
     }
-
 
     private fun resetInactivityTimer() {
         inactivityJob?.cancel()
@@ -166,18 +289,17 @@ class ModelManager(private val context: Context) {
             Log.d(TAG, "Inactivity detected. Unloading model to save RAM.")
             chatEngine = SimulatedChatEngine()
             localModelPath = null
+            _currentModel.value = ModelInfo.SIMULATION
         }
     }
 
     fun getLocalModelName(): String? {
-        return localModelPath?.let { 
-            val name = File(it).name
-            name.substringBeforeLast(".")
-        }
+        val current = _currentModel.value
+        return if (current.isSimulation) null else current.displayName
     }
 
     fun getModelDisplayName(): String {
-        return getLocalModelName() ?: "Simulations-Modus (Kein GGUF Modell)"
+        return _currentModel.value.displayName
     }
 
     private fun loadPersistedModel() {
@@ -186,6 +308,8 @@ class ModelManager(private val context: Context) {
         
         if (path != null && File(path).exists()) {
             localModelPath = path
+            val file = File(path)
+            _currentModel.value = getModelInfoForFile(file)
             managerScope.launch {
                 _isLoading.value = true
                 try {
@@ -195,12 +319,14 @@ class ModelManager(private val context: Context) {
                     Log.e(TAG, "Failed to load persisted model: $path", e)
                     chatEngine = SimulatedChatEngine()
                     localModelPath = null
+                    _currentModel.value = ModelInfo.SIMULATION
                 } finally {
                     _isLoading.value = false
                 }
             }
         } else {
             chatEngine = SimulatedChatEngine()
+            _currentModel.value = ModelInfo.SIMULATION
             Log.d(TAG, "No valid model path loaded, using SimulatedChatEngine")
         }
     }

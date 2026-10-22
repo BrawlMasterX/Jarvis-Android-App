@@ -27,19 +27,25 @@ class ChatViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
-    private val _modelName = MutableStateFlow<String?>(null)
-    val modelName: StateFlow<String?> = _modelName.asStateFlow()
+    val currentModel: StateFlow<ModelInfo> = modelManager.currentModel
+
+    val modelName: StateFlow<String?> = modelManager.currentModel
+        .map { if (it.isSimulation) null else it.name }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = if (modelManager.currentModel.value.isSimulation) null else modelManager.currentModel.value.name
+        )
+
+    val availableModels: StateFlow<List<ModelInfo>> = modelManager.availableModels
 
     init {
-        observeModelStatus()
         observeLoading()
         createNewChat()
     }
 
-    private fun observeModelStatus() {
-        viewModelScope.launch {
-            _modelName.value = modelManager.getLocalModelName()
-        }
+    fun refreshModels() {
+        // Models are automatically observed via StateFlow from ModelManager
     }
 
     private fun observeLoading() {
@@ -91,14 +97,12 @@ class ChatViewModel @Inject constructor(
     fun switchModel(path: String) {
         viewModelScope.launch {
             modelManager.switchModel(path)
-            _modelName.value = modelManager.getLocalModelName()
         }
     }
 
     fun switchToSimulation() {
         viewModelScope.launch {
             modelManager.switchToSimulation()
-            _modelName.value = modelManager.getLocalModelName()
         }
     }
 
