@@ -67,22 +67,60 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-
-@Preview
+// 1. Echte Funktion für die App (greift auf Hilt-ViewModels zu)
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MainScreen(
     chatViewModel: ChatViewModel = hiltViewModel(),
     sessionViewModel: SessionViewModel = hiltViewModel()
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
-    val keyboardController = LocalSoftwareKeyboardController.current
-
     val uiState by chatViewModel.uiState.collectAsState()
     val sessions by sessionViewModel.sessions.collectAsState()
     val modelName by chatViewModel.modelName.collectAsState()
+
+    // Ruft die reine UI-Funktion mit echten Daten auf
+    MainContent(
+        uiState = uiState,
+        sessions = sessions,
+        modelName = modelName,
+        onSendMessage = { text ->
+            chatViewModel.sendMessage(text) { sessionViewModel.refreshSessionList() }
+        },
+        onCreateNewChat = { chatViewModel.createNewChat() },
+        onLoadSession = { session -> chatViewModel.loadSession(session) },
+        onRenameSession = { id, title -> sessionViewModel.renameSession(id, title) },
+        onTogglePin = { id -> sessionViewModel.togglePin(id) },
+        onMoveFolder = { id, folder -> sessionViewModel.moveToFolder(id, folder) },
+        onDeleteSession = { id -> sessionViewModel.deleteSession(id) },
+        onSwitchToSimulation = { chatViewModel.switchToSimulation() },
+        onSwitchModel = { path -> chatViewModel.switchModel(path) },
+        getFolders = { sessionViewModel.getFolders() },
+
+    )
+}
+
+// 2. Reine UI-Funktion (Reagiert nur auf Parameter, kennt KEINE ViewModels)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun MainContent(
+    uiState: ChatUiState, // Ersetze dies durch deinen echten State-Typen
+    sessions: List<ChatSession>,
+    modelName: String?,
+    onSendMessage: (String) -> Unit,
+    onCreateNewChat: () -> Unit,
+    onLoadSession: (ChatSession) -> Unit,
+    onRenameSession: (String, String) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onMoveFolder: (String, String) -> Unit,
+    onDeleteSession: (String) -> Unit,
+    onSwitchToSimulation: () -> Unit,
+    onSwitchModel: (String) -> Unit,
+    getFolders: () -> List<String>,
+    drawerState: DrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var textInput by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -110,9 +148,9 @@ fun MainScreen(
             val modelPath = result.data?.getStringExtra("SELECTED_MODEL_PATH")
             val selectSimulation = result.data?.getBooleanExtra("SELECT_SIMULATION", false) ?: false
             if (selectSimulation) {
-                chatViewModel.switchToSimulation()
+                onSwitchToSimulation()
             } else if (modelPath != null) {
-                chatViewModel.switchModel(modelPath)
+                onSwitchModel(modelPath)
             }
         }
     }
@@ -179,7 +217,7 @@ fun MainScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    sessionToRename?.let { sessionViewModel.renameSession(it.id, newTitleInput) }
+                    sessionToRename?.let { onRenameSession(it.id, newTitleInput) }
                     sessionToRename = null
                 }) {
                     Text("Speichern")
@@ -206,7 +244,7 @@ fun MainScreen(
                         label = { Text("Ordnername (leer für kein Ordner)") }
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    val existingFolders = sessionViewModel.getFolders()
+                    val existingFolders = getFolders()
                     if (existingFolders.isNotEmpty()) {
                         Text("Vorhandene Ordner:", style = MaterialTheme.typography.labelMedium)
                         Spacer(modifier = Modifier.height(4.dp))
@@ -222,7 +260,7 @@ fun MainScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    sessionToMoveFolder?.let { sessionViewModel.moveToFolder(it.id, newFolderInput) }
+                    sessionToMoveFolder?.let { onMoveFolder(it.id, newFolderInput) }
                     sessionToMoveFolder = null
                 }) {
                     Text("Verschieben")
@@ -259,7 +297,7 @@ fun MainScreen(
                     Button(
                         onClick = {
                             keyboardController?.hide()
-                            chatViewModel.createNewChat()
+                            onCreateNewChat()
                             scope.launch { drawerState.close() }
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -305,19 +343,19 @@ fun MainScreen(
                                     isSelected = session.id == uiState.activeSession?.id,
                                     onClick = {
                                         keyboardController?.hide()
-                                        chatViewModel.loadSession(session)
+                                        onLoadSession(session)
                                         scope.launch { drawerState.close() }
                                     },
                                     onRename = {
                                         newTitleInput = session.title
                                         sessionToRename = session
                                     },
-                                    onTogglePin = { sessionViewModel.togglePin(session.id) },
+                                    onTogglePin = {onTogglePin(session.id) },
                                     onMoveFolder = {
                                         newFolderInput = session.folder ?: ""
                                         sessionToMoveFolder = session
                                     },
-                                    onDelete = { sessionViewModel.deleteSession(session.id) }
+                                    onDelete = {onDeleteSession(session.id) }
                                 )
                             }
                         }
@@ -365,19 +403,19 @@ fun MainScreen(
                                             isSelected = session.id == uiState.activeSession?.id,
                                             onClick = {
                                                 keyboardController?.hide()
-                                                chatViewModel.loadSession(session)
+                                                onLoadSession(session)
                                                 scope.launch { drawerState.close() }
                                             },
                                             onRename = {
                                                 newTitleInput = session.title
                                                 sessionToRename = session
                                             },
-                                            onTogglePin = { sessionViewModel.togglePin(session.id) },
+                                            onTogglePin = { onTogglePin(session.id) },
                                             onMoveFolder = {
                                                 newFolderInput = session.folder ?: ""
                                                 sessionToMoveFolder = session
                                             },
-                                            onDelete = { sessionViewModel.deleteSession(session.id) }
+                                            onDelete = { onDeleteSession(session.id) }
                                         )
                                     }
                                 }
@@ -404,19 +442,19 @@ fun MainScreen(
                                     isSelected = session.id == uiState.activeSession?.id,
                                     onClick = {
                                         keyboardController?.hide()
-                                        chatViewModel.loadSession(session)
+                                        onLoadSession(session)
                                         scope.launch { drawerState.close() }
                                     },
                                     onRename = {
                                         newTitleInput = session.title
                                         sessionToRename = session
                                     },
-                                    onTogglePin = { sessionViewModel.togglePin(session.id) },
+                                    onTogglePin = { onTogglePin(session.id) },
                                     onMoveFolder = {
                                         newFolderInput = session.folder ?: ""
                                         sessionToMoveFolder = session
                                     },
-                                    onDelete = { sessionViewModel.deleteSession(session.id) }
+                                    onDelete = { onDeleteSession(session.id) }
                                 )
                             }
                         }
@@ -484,7 +522,7 @@ fun MainScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
                                 keyboardController?.hide()
-                                chatViewModel.createNewChat()
+                                onCreateNewChat()
                             }) {
                                 Icon(Icons.Default.Add, contentDescription = "Neuer Chat", tint = MaterialTheme.colorScheme.primary)
                             }
@@ -614,9 +652,7 @@ fun MainScreen(
                             IconButton(
                                 onClick = {
                                     if (textInput.isNotBlank()) {
-                                        chatViewModel.sendMessage(textInput) {
-                                            sessionViewModel.refreshSessionList()
-                                        }
+                                        onSendMessage(textInput)
                                         textInput = ""
                                     }
                                 },
@@ -632,7 +668,7 @@ fun MainScreen(
                                     Icons.AutoMirrored.Filled.Send,
                                     contentDescription = "Senden",
                                     tint = if (textInput.isNotBlank()) MaterialTheme.colorScheme.onPrimary
-                                           else MaterialTheme.colorScheme.onSurfaceVariant
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -640,6 +676,39 @@ fun MainScreen(
                 }
             }
         }
+    }
+}
+
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+fun MainScreenPreview() {
+    JarvisTheme {
+        val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed) //mit closed open die sidebar in der preview öffnen
+        MainContent(
+            uiState = ChatUiState(
+                chatHistory = listOf(
+                    ChatMessage(id = "1", text = "Hallo JARVIS!", isUser = true),
+                    ChatMessage(id = "2", text = "Hallo! Wie kann ich dir heute helfen?", isUser = false)
+                ),
+                isLoading = false
+            ),
+            sessions = listOf(
+                ChatSession(id = "1", title = "Wichtiger Chat", isPinned = true),
+                ChatSession(id = "2", title = "Projekt Jarvis", folder = "Arbeit")
+            ),
+            modelName = "Simulation",
+            onSendMessage = {},
+            onCreateNewChat = {},
+            onLoadSession = {},
+            onRenameSession = { _, _ -> },
+            onTogglePin = {},
+            onMoveFolder = { _, _ -> },
+            onDeleteSession = {},
+            onSwitchToSimulation = {},
+            onSwitchModel = {},
+            getFolders = { listOf("Arbeit") },
+            drawerState = drawerState,
+        )
     }
 }
 

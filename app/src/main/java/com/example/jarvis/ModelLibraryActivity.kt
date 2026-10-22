@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -165,5 +166,19 @@ fun ModelLibraryScreen(
                 )
             }
         }
+    }
+}
+
+// 3. Die Vorschau mit Dummy-Daten für Android Studio
+@Preview(showBackground = true, showSystemUi = true)
+@Composable
+fun ModelLibraryScreenPreview() {
+    JarvisTheme {
+        ModelLibraryScreen(
+            modelPaths = listOf("/path/to/llama-3-8b.gguf", "/path/to/mistral-7b.gguf"),
+            onAddClick = {},
+            onDeleteModel = {},
+            onSelectModel = {}
+        )
     }
 }
