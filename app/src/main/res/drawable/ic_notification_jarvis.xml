@@ -1,0 +1,51 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <!-- Outer Tech Geometry Ring -->
+    <path
+        android:pathData="M256,66 A190,190 0 1,1 255.9,66"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="12"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M256,54 A202,202 0 1,1 255.9,54"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6" />
+    <!-- Outer HUD Triangles & Nodes -->
+    <path
+        android:pathData="M256,36 L272,60 L240,60 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M256,476 L272,452 L240,452 Z"
+        android:fillColor="#FFFFFF" />
+    <!-- Middle ARC Ring Structure -->
+    <path
+        android:pathData="M256,114 A142,142 0 0,1 378,184"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="20"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M256,398 A142,142 0 0,1 134,328"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="20"
+        android:strokeLineCap="round" />
+    <!-- Inner ARC Blades / Iris -->
+    <path
+        android:pathData="M256,150 L278,196 L256,188 L234,196 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M256,362 L278,316 L256,324 L234,316 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M150,256 L196,278 L188,256 L196,234 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M362,256 L316,278 L324,256 L316,234 Z"
+        android:fillColor="#FFFFFF" />
+    <!-- Core Circle Node -->
+    <path
+        android:pathData="M256,256m-40,0a40,40 0 1,0 80,0a40,40 0 1,0 -80,0"
+        android:fillColor="#FFFFFF" />
+</vector>

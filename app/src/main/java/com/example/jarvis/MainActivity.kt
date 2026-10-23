@@ -1,10 +1,16 @@
 package com.example.jarvis
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -45,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.jarvis.ui.components.ChatEmptyState
+import com.example.jarvis.ui.components.EditMessageDialog
 import com.example.jarvis.ui.components.MessageBubble
 import com.example.jarvis.ui.components.ThinkingAnimation
 import com.example.jarvis.ui.theme.JarvisTheme
@@ -54,13 +61,52 @@ import kotlinx.coroutines.launch
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        const val EXTRA_SESSION_ID = "extra_session_id"
+    }
+
+    private val chatViewModel: ChatViewModel by viewModels()
+
+    private val requestPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        // Permission result handled
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        checkNotificationPermission()
+        handleIntent(intent)
         setContent {
             JarvisTheme {
                 MainScreen()
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun checkNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun handleIntent(intent: Intent) {
+        intent.getStringExtra(EXTRA_SESSION_ID)?.let { sessionId ->
+            intent.removeExtra(EXTRA_SESSION_ID)
+            chatViewModel.loadSessionById(sessionId)
         }
     }
 }
@@ -86,12 +132,26 @@ fun MainScreen(
         onSendMessage = { text ->
             chatViewModel.sendMessage(text) { sessionViewModel.refreshSessionList() }
         },
+        onStopGeneration = {
+            chatViewModel.stopGeneration()
+        },
         onCreateNewChat = { chatViewModel.createNewChat() },
         onLoadSession = { session -> chatViewModel.loadSession(session) },
         onRenameSession = { id, title -> sessionViewModel.renameSession(id, title) },
         onTogglePin = { id -> sessionViewModel.togglePin(id) },
         onMoveFolder = { id, folder -> sessionViewModel.moveToFolder(id, folder) },
-        onDeleteSession = { id -> sessionViewModel.deleteSession(id) },
+        onDeleteSession = { id ->
+            chatViewModel.deleteSession(id) { sessionViewModel.refreshSessionList() }
+        },
+        onDeleteMessage = { message ->
+            chatViewModel.deleteMessage(message.id) { sessionViewModel.refreshSessionList() }
+        },
+        onEditMessage = { message, newText ->
+            chatViewModel.editUserMessage(message.id, newText) { sessionViewModel.refreshSessionList() }
+        },
+        onRegenerateMessage = { message ->
+            chatViewModel.regenerateAiResponse(message.id) { sessionViewModel.refreshSessionList() }
+        },
         onSwitchToSimulation = { chatViewModel.switchToSimulation() },
         onSwitchModel = { path -> chatViewModel.switchModel(path) },
         getFolders = { sessionViewModel.getFolders() }
@@ -107,12 +167,16 @@ fun MainContent(
     currentModel: ModelInfo,
     availableModels: List<ModelInfo>,
     onSendMessage: (String) -> Unit,
+    onStopGeneration: () -> Unit = {},
     onCreateNewChat: () -> Unit,
     onLoadSession: (ChatSession) -> Unit,
     onRenameSession: (String, String) -> Unit,
     onTogglePin: (String) -> Unit,
     onMoveFolder: (String, String) -> Unit,
     onDeleteSession: (String) -> Unit,
+    onDeleteMessage: (ChatMessage) -> Unit = {},
+    onEditMessage: (ChatMessage, String) -> Unit = { _, _ -> },
+    onRegenerateMessage: (ChatMessage) -> Unit = {},
     onSwitchToSimulation: () -> Unit,
     onSwitchModel: (String) -> Unit,
     getFolders: () -> List<String>,
@@ -129,9 +193,10 @@ fun MainContent(
     // Model selection sheet
     var showModelSelectionSheet by remember { mutableStateOf(false) }
 
-    // Dialog & UI states for Session management
+    // Dialog & UI states for Session management and Message editing
     var sessionToRename by remember { mutableStateOf<ChatSession?>(null) }
     var sessionToMoveFolder by remember { mutableStateOf<ChatSession?>(null) }
+    var messageToEdit by remember { mutableStateOf<ChatMessage?>(null) }
     var newTitleInput by remember { mutableStateOf("") }
     var newFolderInput by remember { mutableStateOf("") }
     var expandedFolders by remember { mutableStateOf(setOf<String>()) }
@@ -144,41 +209,34 @@ fun MainContent(
         }
     }
 
-    // --- AUTO-SCROLL LOGIC ---
+    // --- AUTO-SCROLL LOGIC FOR STREAMING ---
     var autoScrollEnabled by remember { mutableStateOf(true) }
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
 
     val isAtBottom by remember {
         derivedStateOf {
-            val layoutInfo = listState.layoutInfo
-            val totalItems = layoutInfo.totalItemsCount
-            if (totalItems == 0) return@derivedStateOf true
-            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
-            lastVisible.index == totalItems - 1 && (lastVisible.offset + lastVisible.size) <= (layoutInfo.viewportEndOffset + 100)
+            !listState.canScrollForward
         }
     }
 
-    // Disable auto-scroll when user manually scrolls up, re-enable when scrolling back to bottom
-    LaunchedEffect(listState.isScrollInProgress, isAtBottom) {
-        if (listState.isScrollInProgress) {
-            if (!isAtBottom) {
-                autoScrollEnabled = false
-            }
-        } else {
-            if (isAtBottom) {
-                autoScrollEnabled = true
-            }
+    // Disable auto-scroll when user manually scrolls up
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress && !isProgrammaticScroll && listState.canScrollForward) {
+            autoScrollEnabled = false
         }
     }
 
-    // Auto-scroll during token streaming when autoScrollEnabled is true and user is not actively dragging
+    // Auto-scroll during token streaming (word-by-word yield) when autoScrollEnabled is true
     val lastMessage = uiState.chatHistory.lastOrNull()
     val lastText = lastMessage?.text
     val lastThought = lastMessage?.thought
 
     LaunchedEffect(lastText, lastThought, uiState.isLoading) {
-        if (autoScrollEnabled && !listState.isScrollInProgress && (uiState.chatHistory.isNotEmpty() || uiState.isLoading)) {
+        if (autoScrollEnabled && (uiState.chatHistory.isNotEmpty() || uiState.isLoading)) {
             val targetIndex = if (uiState.isLoading) uiState.chatHistory.size else (uiState.chatHistory.size - 1).coerceAtLeast(0)
-            listState.scrollToItem(targetIndex)
+            isProgrammaticScroll = true
+            listState.scrollToItem(targetIndex, scrollOffset = 100000)
+            isProgrammaticScroll = false
         }
     }
 
@@ -187,7 +245,9 @@ fun MainContent(
         if (uiState.chatHistory.isNotEmpty() || uiState.isLoading) {
             autoScrollEnabled = true
             val targetIndex = if (uiState.isLoading) uiState.chatHistory.size else (uiState.chatHistory.size - 1).coerceAtLeast(0)
-            listState.animateScrollToItem(targetIndex)
+            isProgrammaticScroll = true
+            listState.animateScrollToItem(targetIndex, scrollOffset = 100000)
+            isProgrammaticScroll = false
         }
     }
 
@@ -259,6 +319,19 @@ fun MainContent(
                 TextButton(onClick = { sessionToMoveFolder = null }) {
                     Text("Abbrechen")
                 }
+            }
+        )
+    }
+
+    if (messageToEdit != null) {
+        EditMessageDialog(
+            initialText = messageToEdit!!.text,
+            onDismiss = { messageToEdit = null },
+            onConfirm = { newText ->
+                messageToEdit?.let { msg ->
+                    onEditMessage(msg, newText)
+                }
+                messageToEdit = null
             }
         )
     }
@@ -729,7 +802,13 @@ fun MainContent(
                                 items = uiState.chatHistory,
                                 key = { it.id }
                             ) { message ->
-                                MessageBubble(message = message)
+                                MessageBubble(
+                                    message = message,
+                                    onCopy = {},
+                                    onEdit = { msg -> messageToEdit = msg },
+                                    onDelete = { msg -> onDeleteMessage(msg) },
+                                    onRegenerate = { msg -> onRegenerateMessage(msg) }
+                                )
                             }
 
                             if (uiState.isLoading) {
@@ -757,7 +836,9 @@ fun MainContent(
                                     scope.launch {
                                         if (uiState.chatHistory.isNotEmpty() || uiState.isLoading) {
                                             val targetIndex = if (uiState.isLoading) uiState.chatHistory.size else (uiState.chatHistory.size - 1).coerceAtLeast(0)
-                                            listState.animateScrollToItem(targetIndex)
+                                            isProgrammaticScroll = true
+                                            listState.animateScrollToItem(targetIndex, scrollOffset = 100000)
+                                            isProgrammaticScroll = false
                                         }
                                     }
                                 },
@@ -818,7 +899,9 @@ fun MainContent(
 
                             IconButton(
                                 onClick = {
-                                    if (textInput.isNotBlank()) {
+                                    if (uiState.isLoading) {
+                                        onStopGeneration()
+                                    } else if (textInput.isNotBlank()) {
                                         onSendMessage(textInput)
                                         textInput = ""
                                     }
@@ -827,16 +910,25 @@ fun MainContent(
                                     .size(48.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (textInput.isNotBlank()) MaterialTheme.colorScheme.primary
+                                        if (uiState.isLoading) MaterialTheme.colorScheme.error
+                                        else if (textInput.isNotBlank()) MaterialTheme.colorScheme.primary
                                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
                                     )
                             ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Senden",
-                                    tint = if (textInput.isNotBlank()) MaterialTheme.colorScheme.onPrimary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (uiState.isLoading) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .background(MaterialTheme.colorScheme.onError, RoundedCornerShape(3.dp))
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "Senden",
+                                        tint = if (textInput.isNotBlank()) MaterialTheme.colorScheme.onPrimary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }

@@ -85,48 +85,55 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChat(
         return env->NewStringUTF(("Fehler: Modelldatei existiert nicht am Pfad: " + pathStr).c_str());
     }
 
-    std::lock_guard<std::mutex> lock(g_model_mutex);
+    const llama_vocab* vocab = nullptr;
+    std::string formatted_prompt;
+    llama_context* ctx = nullptr;
 
-    // Load model if not already loaded or if model path changed
-    if (g_model == nullptr || g_current_model_path != pathStr) {
-        if (g_model != nullptr) {
-            llama_model_free(g_model);
-            g_model = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_model_mutex);
+
+        // Load model if not already loaded or if model path changed
+        if (g_model == nullptr || g_current_model_path != pathStr) {
+            if (g_model != nullptr) {
+                llama_model_free(g_model);
+                g_model = nullptr;
+            }
+
+            LOGI("Lade GGUF Modell von: %s", pathStr.c_str());
+            llama_model_params model_params = llama_model_default_params();
+            model_params.n_gpu_layers = 0; // CPU inference on Android
+
+            g_model = llama_model_load_from_file(pathStr.c_str(), model_params);
+            if (g_model == nullptr) {
+                LOGE("Fehler beim Laden des Modells: %s", pathStr.c_str());
+                return env->NewStringUTF("Fehler: GGUF-Modell konnte nicht geladen werden (evtl. nicht genügend RAM oder ungültiges GGUF-Format).");
+            }
+            g_current_model_path = pathStr;
+            LOGI("Modell erfolgreich geladen.");
         }
 
-        LOGI("Lade GGUF Modell von: %s", pathStr.c_str());
-        llama_model_params model_params = llama_model_default_params();
-        model_params.n_gpu_layers = 0; // CPU inference on Android
-
-        g_model = llama_model_load_from_file(pathStr.c_str(), model_params);
-        if (g_model == nullptr) {
-            LOGE("Fehler beim Laden des Modells: %s", pathStr.c_str());
-            return env->NewStringUTF("Fehler: GGUF-Modell konnte nicht geladen werden (evtl. nicht genügend RAM oder ungültiges GGUF-Format).");
+        vocab = llama_model_get_vocab(g_model);
+        if (vocab == nullptr) {
+            return env->NewStringUTF("Fehler: Vokabular konnte nicht aus dem Modell gelesen werden.");
         }
-        g_current_model_path = pathStr;
-        LOGI("Modell erfolgreich geladen.");
+
+        // Format prompt using Chat Template
+        formatted_prompt = format_chat_prompt(g_model, promptStr);
+
+        // Context setup
+        int hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
+        int num_threads = std::min(6, std::max(2, hardware_threads));
+
+        llama_context_params ctx_params = llama_context_default_params();
+        ctx_params.n_ctx = 32768; // 32k Context Window for modern mobile devices (e.g. Samsung S25)
+        ctx_params.n_batch = 512;
+        ctx_params.n_ubatch = 512;
+        ctx_params.n_threads = num_threads;
+        ctx_params.n_threads_batch = num_threads;
+
+        ctx = llama_init_from_model(g_model, ctx_params);
     }
 
-    const llama_vocab* vocab = llama_model_get_vocab(g_model);
-    if (vocab == nullptr) {
-        return env->NewStringUTF("Fehler: Vokabular konnte nicht aus dem Modell gelesen werden.");
-    }
-
-    // Format prompt using Chat Template
-    std::string formatted_prompt = format_chat_prompt(g_model, promptStr);
-
-    // Context setup
-    int hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
-    int num_threads = std::min(6, std::max(2, hardware_threads));
-
-    llama_context_params ctx_params = llama_context_default_params();
-    ctx_params.n_ctx = 32768; // 32k Context Window for modern mobile devices (e.g. Samsung S25)
-    ctx_params.n_batch = 512;
-    ctx_params.n_ubatch = 512;
-    ctx_params.n_threads = num_threads;
-    ctx_params.n_threads_batch = num_threads;
-
-    llama_context* ctx = llama_init_from_model(g_model, ctx_params);
     if (ctx == nullptr) {
         LOGE("Fehler beim Erstellen des llama_context");
         return env->NewStringUTF("Fehler: Kontext konnte nicht initialisiert werden.");
@@ -246,50 +253,57 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
         return;
     }
 
-    std::lock_guard<std::mutex> lock(g_model_mutex);
+    const llama_vocab* vocab = nullptr;
+    std::string formatted_prompt;
+    llama_context* ctx = nullptr;
 
-    // Load model if not already loaded or if model path changed
-    if (g_model == nullptr || g_current_model_path != pathStr) {
-        if (g_model != nullptr) {
-            llama_model_free(g_model);
-            g_model = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_model_mutex);
+
+        // Load model if not already loaded or if model path changed
+        if (g_model == nullptr || g_current_model_path != pathStr) {
+            if (g_model != nullptr) {
+                llama_model_free(g_model);
+                g_model = nullptr;
+            }
+
+            LOGI("Lade GGUF Modell von: %s", pathStr.c_str());
+            llama_model_params model_params = llama_model_default_params();
+            model_params.n_gpu_layers = 0; // CPU inference on Android
+
+            g_model = llama_model_load_from_file(pathStr.c_str(), model_params);
+            if (g_model == nullptr) {
+                LOGE("Fehler beim Laden des Modells: %s", pathStr.c_str());
+                sendError("Fehler: GGUF-Modell konnte nicht geladen werden (evtl. nicht genügend RAM oder ungültiges GGUF-Format).");
+                return;
+            }
+            g_current_model_path = pathStr;
+            LOGI("Modell erfolgreich geladen.");
         }
 
-        LOGI("Lade GGUF Modell von: %s", pathStr.c_str());
-        llama_model_params model_params = llama_model_default_params();
-        model_params.n_gpu_layers = 0; // CPU inference on Android
-
-        g_model = llama_model_load_from_file(pathStr.c_str(), model_params);
-        if (g_model == nullptr) {
-            LOGE("Fehler beim Laden des Modells: %s", pathStr.c_str());
-            sendError("Fehler: GGUF-Modell konnte nicht geladen werden (evtl. nicht genügend RAM oder ungültiges GGUF-Format).");
+        vocab = llama_model_get_vocab(g_model);
+        if (vocab == nullptr) {
+            sendError("Fehler: Vokabular konnte nicht aus dem Modell gelesen werden.");
             return;
         }
-        g_current_model_path = pathStr;
-        LOGI("Modell erfolgreich geladen.");
+
+        // Format prompt using Chat Template
+        formatted_prompt = format_chat_prompt(g_model, promptStr);
+
+        // Context setup
+        int hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
+        int num_threads = std::min(6, std::max(2, hardware_threads));
+
+        llama_context_params ctx_params = llama_context_default_params();
+        ctx_params.n_ctx = 32768; // 32k Context Window for modern mobile devices (e.g. Samsung S25)
+        ctx_params.n_batch = 512;
+        ctx_params.n_ubatch = 512;
+        ctx_params.n_threads = num_threads;
+        ctx_params.n_threads_batch = num_threads;
+
+        ctx = llama_init_from_model(g_model, ctx_params);
     }
 
-    const llama_vocab* vocab = llama_model_get_vocab(g_model);
-    if (vocab == nullptr) {
-        sendError("Fehler: Vokabular konnte nicht aus dem Modell gelesen werden.");
-        return;
-    }
-
-    // Format prompt using Chat Template
-    std::string formatted_prompt = format_chat_prompt(g_model, promptStr);
-
-    // Context setup
-    int hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
-    int num_threads = std::min(6, std::max(2, hardware_threads));
-
-    llama_context_params ctx_params = llama_context_default_params();
-    ctx_params.n_ctx = 32768; // 32k Context Window for modern mobile devices (e.g. Samsung S25)
-    ctx_params.n_batch = 512;
-    ctx_params.n_ubatch = 512;
-    ctx_params.n_threads = num_threads;
-    ctx_params.n_threads_batch = num_threads;
-
-    llama_context* ctx = llama_init_from_model(g_model, ctx_params);
     if (ctx == nullptr) {
         LOGE("Fehler beim Erstellen des llama_context");
         sendError("Fehler: Kontext konnte nicht initialisiert werden.");

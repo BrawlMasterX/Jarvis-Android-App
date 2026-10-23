@@ -132,6 +132,11 @@ class SessionManager(private val context: Context) {
             msgJson.put("text", msg.text)
             msgJson.put("isUser", msg.isUser)
             msgJson.put("senderName", msg.senderName)
+            if (msg.thought != null) {
+                msgJson.put("thought", msg.thought)
+            } else {
+                msgJson.put("thought", JSONObject.NULL)
+            }
             messagesArray.put(msgJson)
         }
         json.put("messages", messagesArray)
@@ -149,12 +154,14 @@ class SessionManager(private val context: Context) {
         val messagesArray = json.getJSONArray("messages")
         for (i in 0 until messagesArray.length()) {
             val msgJson = messagesArray.getJSONObject(i)
+            val thought = if (msgJson.has("thought") && !msgJson.isNull("thought")) msgJson.getString("thought") else null
             messages.add(
                 ChatMessage(
                     id = msgJson.optString("id", UUID.randomUUID().toString()),
-                    text = msgJson.getString("text"),
-                    isUser = msgJson.getBoolean("isUser"),
-                    senderName = msgJson.optString("senderName", "KI")
+                    text = msgJson.optString("text", ""),
+                    isUser = msgJson.optBoolean("isUser", false),
+                    senderName = msgJson.optString("senderName", "KI"),
+                    thought = thought
                 )
             )
         }
