@@ -139,7 +139,7 @@ class ChatViewModel @Inject constructor(
                     text = text,
                     onSessionUpdated = onSessionUpdated,
                     onUiStateUpdate = { newState ->
-                        _uiState.value = newState.copy(isLoading = true)
+                        _uiState.value = newState
                     },
                     initialUiState = _uiState.value
                 )

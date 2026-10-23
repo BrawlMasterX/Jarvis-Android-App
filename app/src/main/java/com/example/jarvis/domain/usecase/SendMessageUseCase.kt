@@ -1,6 +1,8 @@
 package com.example.jarvis.domain.usecase
 
 import android.content.Context
+import android.os.Build
+import androidx.annotation.RequiresApi
 import com.example.jarvis.AppState
 import com.example.jarvis.ChatMessage
 import com.example.jarvis.ChatSession
@@ -25,6 +27,7 @@ class SendMessageUseCase @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
 
+    @RequiresApi(Build.VERSION_CODES.N)
     suspend fun execute(
         scope: CoroutineScope,
         currentSession: ChatSession,
@@ -60,22 +63,32 @@ class SendMessageUseCase @Inject constructor(
 
         var isStreamingFinished = false
 
-        // Trigger Title Generation concurrently if needed (using user query immediately)
-        if ((currentSession.title == "Neuer Chat" || currentSession.title == "Chat") && sessionManager.getSession(currentSession.id) != null) {
-            scope.launch {
-                val newTitle = titleGenerator.generate(safeGetMessages())
-                if (sessionManager.getSession(currentSession.id) != null) {
-                    currentSession.title = newTitle
-                    currentSession.lastUpdated = System.currentTimeMillis()
-                    sessionManager.updateSession(currentSession)
-                    onSessionUpdated()
-                    onUiStateUpdate(initialUiState.copy(
-                        activeSession = currentSession,
-                        chatHistory = safeGetMessages(),
-                        isLoading = !isStreamingFinished
-                    ))
+        val titleModel = modelManager.getTitleModelPath()
+        val isSimple = titleModel.isNullOrBlank() || titleModel == "__simple__"
+        val timing = if (isSimple) "during" else modelManager.getTitleGenerationTiming()
+        val isFirstMessage = (currentSession.title == "Neuer Chat" || currentSession.title == "Chat") && safeGetMessages().size == 1
+
+        fun launchTitleGeneration() {
+            if ((currentSession.title == "Neuer Chat" || currentSession.title == "Chat") && sessionManager.getSession(currentSession.id) != null) {
+                scope.launch {
+                    val newTitle = titleGenerator.generate(text)
+                    if (sessionManager.getSession(currentSession.id) != null) {
+                        currentSession.title = newTitle
+                        currentSession.lastUpdated = System.currentTimeMillis()
+                        sessionManager.updateSession(currentSession)
+                        onSessionUpdated()
+                        onUiStateUpdate(initialUiState.copy(
+                            activeSession = currentSession,
+                            chatHistory = safeGetMessages(),
+                            isLoading = if (isStreamingFinished) false else initialUiState.isLoading
+                        ))
+                    }
                 }
             }
+        }
+
+        if (timing == "during" && isFirstMessage) {
+            launchTitleGeneration()
         }
 
         // 2. Prepare AI Message (Streaming)
@@ -114,6 +127,10 @@ class SendMessageUseCase @Inject constructor(
 
             isStreamingFinished = true
 
+            if (timing == "after" && isFirstMessage) {
+                launchTitleGeneration()
+            }
+
             // Complete stream & persist final session state
             currentSession.lastUpdated = System.currentTimeMillis()
             sessionManager.updateSession(currentSession)
@@ -132,6 +149,10 @@ class SendMessageUseCase @Inject constructor(
 
         } catch (e: kotlinx.coroutines.CancellationException) {
             isStreamingFinished = true
+
+            if (timing == "after" && isFirstMessage) {
+                launchTitleGeneration()
+            }
             // User manually stopped generation or session was switched/deleted
             if (aiMsg.text.isNotBlank() || !aiMsg.thought.isNullOrBlank()) {
                 synchronized(currentSession.messages) {
@@ -156,6 +177,10 @@ class SendMessageUseCase @Inject constructor(
             throw e
         } catch (e: Exception) {
             isStreamingFinished = true
+
+            if (timing == "after" && isFirstMessage) {
+                launchTitleGeneration()
+            }
             val errorText = if (aiMsg.text.isNotBlank()) aiMsg.text + "\n[Fehler: ${e.message}]" else "Fehler: ${e.message}"
             aiMsg = aiMsg.copy(text = errorText)
             synchronized(currentSession.messages) {

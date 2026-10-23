@@ -20,6 +20,8 @@ class ModelManager(private val context: Context) {
     private val PREFS_NAME = "ai_model_prefs"
     private val KEY_LAST_MODEL_PATH = "last_used_model_path"
     private val KEY_ALL_MODELS = "all_model_paths"
+    private val KEY_TITLE_MODEL_PATH = "title_model_path"
+    private val KEY_TITLE_GENERATION_TIMING = "title_generation_timing"
     
     private var localModelPath: String? = null
     private var chatEngine: ChatEngine = SimulatedChatEngine()
@@ -344,6 +346,59 @@ class ModelManager(private val context: Context) {
     fun chatStream(messages: List<ChatMessage>): Flow<String> {
         resetInactivityTimer()
         return chatEngine.generateResponseStream(messages)
+    }
+
+    fun getTitleModelPath(): String? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_TITLE_MODEL_PATH, "__simple__")
+    }
+
+    fun setTitleModelPath(path: String?) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_TITLE_MODEL_PATH, path ?: "__simple__").apply()
+    }
+
+    fun getTitleGenerationTiming(): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_TITLE_GENERATION_TIMING, "after") ?: "after"
+    }
+
+    fun setTitleGenerationTiming(timing: String) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_TITLE_GENERATION_TIMING, timing).apply()
+    }
+
+    suspend fun generateWithModel(modelPath: String?, messages: List<ChatMessage>): String = withContext(Dispatchers.IO) {
+        resetInactivityTimer()
+        val targetPath = if (modelPath.isNullOrBlank()) "__current__" else modelPath
+        when (targetPath) {
+            "__simulation__" -> {
+                SimulatedChatEngine().generateResponse(messages)
+            }
+            "__current__" -> {
+                try {
+                    chatEngine.generateResponse(messages)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error during title generation with current engine", e)
+                    "Error: ${e.message}"
+                }
+            }
+            else -> {
+                try {
+                    val file = File(targetPath)
+                    if (file.exists()) {
+                        val engine = LlamaCppChatEngine(targetPath)
+                        engine.generateResponse(messages)
+                    } else {
+                        Log.w(TAG, "Title model file not found: $targetPath, falling back to current engine")
+                        chatEngine.generateResponse(messages)
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to generate title with model $targetPath", e)
+                    "Error: ${e.message}"
+                }
+            }
+        }
     }
 
     fun validateModelFile(uri: Uri): Boolean {

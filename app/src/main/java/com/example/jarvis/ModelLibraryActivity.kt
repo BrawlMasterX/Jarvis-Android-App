@@ -106,11 +106,16 @@ class ModelLibraryActivity : ComponentActivity() {
             val availableModels by modelManager.availableModels.collectAsState()
             val currentModel by modelManager.currentModel.collectAsState()
 
+            var titleModelPath by remember { mutableStateOf(modelManager.getTitleModelPath()) }
+            var titleTiming by remember { mutableStateOf(modelManager.getTitleGenerationTiming()) }
+
             JarvisTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
                     ModelLibraryScreen(
                         availableModels = availableModels,
                         currentModel = currentModel,
+                        titleModelPath = titleModelPath,
+                        titleTiming = titleTiming,
                         onRequestFileSelection = { name, desc, thinking, files, vision ->
                             pendingImportName = name
                             pendingImportDesc = desc
@@ -144,6 +149,15 @@ class ModelLibraryActivity : ComponentActivity() {
                                 navigateToMainActivity()
                             }
                         },
+                        onTitleModelSelected = { path ->
+                            titleModelPath = path
+                            modelManager.setTitleModelPath(path)
+                            Toast.makeText(this@ModelLibraryActivity, "Titel-Modell aktualisiert", Toast.LENGTH_SHORT).show()
+                        },
+                        onTitleTimingChanged = { timing ->
+                            titleTiming = timing
+                            modelManager.setTitleGenerationTiming(timing)
+                        },
                         onBackClick = { finish() }
                     )
 
@@ -173,15 +187,20 @@ class ModelLibraryActivity : ComponentActivity() {
 fun ModelLibraryScreen(
     availableModels: List<ModelInfo>,
     currentModel: ModelInfo,
+    titleModelPath: String?,
+    titleTiming: String,
     onRequestFileSelection: (String?, String?, Boolean, Boolean, Boolean) -> Unit,
     onDeleteModel: (ModelInfo) -> Unit,
     onUpdateModelMetadata: (String, String?, String?, Boolean, Boolean, Boolean) -> Unit,
     onSelectModel: (ModelInfo) -> Unit,
+    onTitleModelSelected: (String?) -> Unit,
+    onTitleTimingChanged: (String) -> Unit,
     onBackClick: () -> Unit
 ) {
     var modelToDelete by remember { mutableStateOf<ModelInfo?>(null) }
     var modelToEdit by remember { mutableStateOf<ModelInfo?>(null) }
     var showAddModelSheet by remember { mutableStateOf(false) }
+    var showTitleGenerationBottomSheet by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -374,6 +393,63 @@ fun ModelLibraryScreen(
                         }
                     }
                 }
+
+                // Chat-Titel Generierung Section at the bottom
+                item {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Chat-Titel Generierung",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
+                    )
+                }
+
+                item {
+                    val isSimple = titleModelPath.isNullOrBlank() || titleModelPath == "__simple__"
+                    val titleModelDisplayName = if (isSimple) {
+                        "Simpler Standard"
+                    } else {
+                        availableModels.find { it.path == titleModelPath }?.displayName ?: "Unbekanntes Modell"
+                    }
+
+                    ElevatedCard(
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.clickable { showTitleGenerationBottomSheet = true },
+                        colors = CardDefaults.elevatedCardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Titel-Modell: $titleModelDisplayName",
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    text = if (isSimple) "Modus: Simpler Standard (während Nachricht)" else "Zeitpunkt: ${if (titleTiming == "after") "Nach der ersten Nachricht" else "Während der ersten Nachricht"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = { showTitleGenerationBottomSheet = true }) {
+                                Text("Ändern")
+                            }
+                        }
+                    }
+                }
             }
 
             // Edit Bottom Sheet
@@ -411,6 +487,22 @@ fun ModelLibraryScreen(
                 )
             }
 
+            // Title Generation Bottom Sheet
+            if (showTitleGenerationBottomSheet) {
+                TitleGenerationBottomSheet(
+                    savedModels = availableModels,
+                    currentSelectedPath = titleModelPath,
+                    currentTiming = titleTiming,
+                    onDismiss = { showTitleGenerationBottomSheet = false },
+                    onSelectModel = { path ->
+                        onTitleModelSelected(path)
+                    },
+                    onSelectTiming = { timing ->
+                        onTitleTimingChanged(timing)
+                    }
+                )
+            }
+
             // Delete Confirmation Dialog
             if (modelToDelete != null) {
                 AlertDialog(
@@ -432,6 +524,166 @@ fun ModelLibraryScreen(
                     }
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TitleGenerationBottomSheet(
+    savedModels: List<ModelInfo>,
+    currentSelectedPath: String?,
+    currentTiming: String,
+    onDismiss: () -> Unit,
+    onSelectModel: (String?) -> Unit,
+    onSelectTiming: (String) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState()
+    var selectedPath by remember { mutableStateOf(currentSelectedPath) }
+    var timing by remember { mutableStateOf(currentTiming) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        windowInsets = WindowInsets.ime
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 12.dp)
+                .imePadding()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = "Chat-Titel Generierung",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+            )
+            Text(
+                text = "Wähle das Modell und den Zeitpunkt für die automatische Titelgenerierung",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "Modell für Titel",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            // Simple Standard option
+            val isSimple = selectedPath.isNullOrBlank() || selectedPath == "__simple__"
+            Surface(
+                onClick = {
+                    selectedPath = "__simple__"
+                    onSelectModel("__simple__")
+                },
+                shape = RoundedCornerShape(16.dp),
+                color = if (isSimple) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        "Simpler Standard",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (isSimple) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        "Nutzt einfach die Nachricht als Titel (generiert während der Nachricht)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isSimple) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Saved models (excluding simulation)
+            savedModels.filter { !it.isSimulation }.forEach { model ->
+                val isSelected = selectedPath == model.path
+                Surface(
+                    onClick = {
+                        selectedPath = model.path
+                        onSelectModel(model.path)
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            model.displayName,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            model.formattedSize,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Timing section (only shown if not simple)
+            if (!isSimple) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Zeitpunkt der Generierung",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                val timingOptions = listOf(
+                    "Nach der ersten Nachricht" to "after",
+                    "Während der ersten Nachricht" to "during"
+                )
+
+                timingOptions.forEach { (label, value) ->
+                    val isTimingSelected = timing == value
+                    Surface(
+                        onClick = {
+                            timing = value
+                            onSelectTiming(value)
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isTimingSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (isTimingSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isTimingSelected) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text("Fertig", fontWeight = FontWeight.Bold)
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -812,10 +1064,14 @@ fun ModelLibraryScreenPreview() {
                 ModelInfo(id = "2", name = "mistral-7b-v0.2", path = "/path/2", sizeBytes = 4100000000L, supportsFileUploads = true)
             ),
             currentModel = ModelInfo.SIMULATION,
+            titleModelPath = "__simple__",
+            titleTiming = "after",
             onRequestFileSelection = { _, _, _, _, _ -> },
             onDeleteModel = {},
             onUpdateModelMetadata = { _, _, _, _, _, _ -> },
             onSelectModel = {},
+            onTitleModelSelected = {},
+            onTitleTimingChanged = {},
             onBackClick = {}
         )
     }
