@@ -130,32 +130,34 @@ class ModelLibraryActivity : ComponentActivity() {
                             }
                             fileSelector.launch(intent)
                         },
-                        onSaveRemoteModel = { url, remoteModelName, customName, apiKey, desc, thinking, files, vision ->
+                        onSaveRemoteModel = { url, remoteModelName, customName, desc, thinking, files, vision, modelType ->
                             lifecycleScope.launch {
                                 val success = modelManager.saveRemoteModel(
                                     url = url,
                                     remoteModelName = remoteModelName,
                                     customName = customName,
-                                    apiKey = apiKey,
+                                    apiKey = null,
                                     description = desc,
                                     supportsThinking = thinking,
                                     supportsFileUploads = files,
-                                    supportsVision = vision
+                                    supportsVision = vision,
+                                    modelType = modelType
                                 )
                                 if (success) {
-                                    Toast.makeText(this@ModelLibraryActivity, "Remote Modell hinzugefügt!", Toast.LENGTH_SHORT).show()
+                                    val typeName = if (modelType == "jarvisPC") "Jarvis PC" else "Ollama"
+                                    Toast.makeText(this@ModelLibraryActivity, "$typeName Modell hinzugefügt!", Toast.LENGTH_SHORT).show()
                                     navigateToMainActivity()
                                 } else {
-                                    Toast.makeText(this@ModelLibraryActivity, "Fehler beim Speichern des Remote Modells!", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(this@ModelLibraryActivity, "Fehler beim Speichern des Modells!", Toast.LENGTH_LONG).show()
                                 }
                             }
                         },
                         onDeleteModel = { modelInfo ->
-                            modelManager.removeModel(modelInfo.path)
+                            modelManager.removeModel(modelInfo.id)
                             Toast.makeText(this@ModelLibraryActivity, "Gelöscht", Toast.LENGTH_SHORT).show()
                         },
-                        onUpdateModelMetadata = { path, name, desc, thinking, files, vision, remoteUrl, remoteModelName, apiKey ->
-                            modelManager.updateModelMetadata(path, name, desc, thinking, files, vision, remoteUrl, remoteModelName, apiKey)
+                        onUpdateModelMetadata = { path, name, desc, thinking, files, vision, remoteUrl, remoteModelName ->
+                            modelManager.updateModelMetadata(path, name, desc, thinking, files, vision, remoteUrl, remoteModelName)
                             Toast.makeText(this@ModelLibraryActivity, "Modell aktualisiert", Toast.LENGTH_SHORT).show()
                         },
                         onSelectModel = { modelInfo ->
@@ -164,7 +166,7 @@ class ModelLibraryActivity : ComponentActivity() {
                                     modelManager.switchToSimulation()
                                     Toast.makeText(this@ModelLibraryActivity, "Simulation ausgewählt", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    modelManager.switchModel(modelInfo.path)
+                                    modelManager.switchModel(modelInfo.id)
                                     Toast.makeText(this@ModelLibraryActivity, "Modell '${modelInfo.displayName}' ausgewählt", Toast.LENGTH_SHORT).show()
                                 }
                                 navigateToMainActivity()
@@ -211,9 +213,9 @@ fun ModelLibraryScreen(
     titleModelPath: String?,
     titleTiming: String,
     onRequestFileSelection: (String?, String?, Boolean, Boolean, Boolean) -> Unit,
-    onSaveRemoteModel: (url: String, remoteModelName: String?, customName: String?, apiKey: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean) -> Unit,
+    onSaveRemoteModel: (url: String, remoteModelName: String?, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, modelType: String) -> Unit,
     onDeleteModel: (ModelInfo) -> Unit,
-    onUpdateModelMetadata: (path: String, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, remoteUrl: String?, remoteModelName: String?, apiKey: String?) -> Unit,
+    onUpdateModelMetadata: (path: String, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, remoteUrl: String?, remoteModelName: String?) -> Unit,
     onSelectModel: (ModelInfo) -> Unit,
     onTitleModelSelected: (String?) -> Unit,
     onTitleTimingChanged: (String) -> Unit,
@@ -385,25 +387,23 @@ fun ModelLibraryScreen(
                                 }
                             }
 
-                            if (!modelInfo.description.isNullOrBlank()) {
+                            val desc = modelInfo.description
+                            if (!desc.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = modelInfo.description,
+                                    text = desc,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
 
                             // Capability Badges
-                            if (modelInfo.isRemote || modelInfo.supportsThinking || modelInfo.supportsFileUploads || modelInfo.supportsVision) {
+                            if (modelInfo.supportsThinking || modelInfo.supportsFileUploads || modelInfo.supportsVision) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (modelInfo.isRemote) {
-                                        CapabilityChip(text = "🌐 Remote Link")
-                                    }
                                     if (modelInfo.supportsThinking) {
                                         CapabilityChip(text = "🧠 Thinking")
                                     }
@@ -435,7 +435,7 @@ fun ModelLibraryScreen(
                     val titleModelDisplayName = if (isSimple) {
                         "Simpler Standard"
                     } else {
-                        availableModels.find { it.path == titleModelPath }?.displayName ?: "Unbekanntes Modell"
+                        availableModels.find { it.id == titleModelPath }?.displayName ?: "Unbekanntes Modell"
                     }
 
                     ElevatedCard(
@@ -487,9 +487,9 @@ fun ModelLibraryScreen(
                         modelToEdit = null
                         modelToDelete = toDelete
                     },
-                    onSave = { customName, desc, thinking, files, vision, remoteUrl, remoteModelName, apiKey ->
+                    onSave = { customName, desc, thinking, files, vision, remoteUrl, remoteModelName ->
                         onUpdateModelMetadata(
-                            modelToEdit!!.path,
+                            modelToEdit!!.id,
                             customName,
                             desc,
                             thinking,
@@ -497,7 +497,6 @@ fun ModelLibraryScreen(
                             vision,
                             remoteUrl,
                             remoteModelName,
-                            apiKey
                         )
                         modelToEdit = null
                     }
@@ -512,9 +511,9 @@ fun ModelLibraryScreen(
                         showAddModelSheet = false
                         onRequestFileSelection(name, desc, thinking, files, vision)
                     },
-                    onSaveRemoteClick = { url, remoteModelName, customName, apiKey, desc, thinking, files, vision ->
+                    onSaveRemoteClick = { url, remoteModelName, customName, desc, thinking, files, vision, modelType ->
                         showAddModelSheet = false
-                        onSaveRemoteModel(url, remoteModelName, customName, apiKey, desc, thinking, files, vision)
+                        onSaveRemoteModel(url, remoteModelName, customName, desc, thinking, files, vision, modelType)
                     }
                 )
             }
@@ -633,11 +632,11 @@ fun TitleGenerationBottomSheet(
 
             // Saved models (excluding simulation)
             savedModels.filter { !it.isSimulation }.forEach { model ->
-                val isSelected = selectedPath == model.path
+                val isSelected = selectedPath == model.id
                 Surface(
                     onClick = {
-                        selectedPath = model.path
-                        onSelectModel(model.path)
+                        selectedPath = model.id
+                        onSelectModel(model.id)
                     },
                     shape = RoundedCornerShape(16.dp),
                     color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -726,7 +725,7 @@ fun EditModelBottomSheet(
     model: ModelInfo,
     onDismiss: () -> Unit,
     onDeleteRequest: () -> Unit,
-    onSave: (customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, remoteUrl: String?, remoteModelName: String?, apiKey: String?) -> Unit
+    onSave: (customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, remoteUrl: String?, remoteModelName: String?) -> Unit
 ) {
     var customNameInput by remember { mutableStateOf(model.customName ?: "") }
     var descriptionInput by remember { mutableStateOf(model.description ?: "") }
@@ -734,10 +733,17 @@ fun EditModelBottomSheet(
     var supportsFileUploads by remember { mutableStateOf(model.supportsFileUploads) }
     var supportsVision by remember { mutableStateOf(model.supportsVision) }
 
-    // Remote specific
-    var remoteUrlInput by remember { mutableStateOf(model.remoteUrl ?: "") }
-    var remoteModelNameInput by remember { mutableStateOf(model.remoteModelName ?: "") }
-    var apiKeyInput by remember { mutableStateOf(model.apiKey ?: "") }
+    val initialUrl = when (model) {
+        is ModelInfo.Ollama -> model.url
+        is ModelInfo.JarvisPc -> model.url
+        else -> ""
+    }
+    val initialModelName = when (model) {
+        is ModelInfo.Ollama -> model.modelName ?: ""
+        else -> ""
+    }
+    var remoteUrlInput by remember { mutableStateOf(initialUrl) }
+    var remoteModelNameInput by remember { mutableStateOf(initialModelName) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -752,7 +758,11 @@ fun EditModelBottomSheet(
                 .verticalScroll(rememberScrollState())
         ) {
             Text(
-                text = if (model.isRemote) "Remote Modell bearbeiten" else "Modell bearbeiten",
+                text = when (model) {
+                    is ModelInfo.Ollama -> "Ollama Modell bearbeiten"
+                    is ModelInfo.JarvisPc -> "Jarvis PC Modell bearbeiten"
+                    else -> "Modell bearbeiten"
+                },
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
             Text(
@@ -763,7 +773,7 @@ fun EditModelBottomSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (model.isRemote) {
+            if (model is ModelInfo.Ollama || model is ModelInfo.JarvisPc) {
                 OutlinedTextField(
                     value = remoteUrlInput,
                     onValueChange = { remoteUrlInput = it },
@@ -774,23 +784,14 @@ fun EditModelBottomSheet(
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
+            }
 
+            if (model is ModelInfo.Ollama) {
                 OutlinedTextField(
                     value = remoteModelNameInput,
                     onValueChange = { remoteModelNameInput = it },
-                    label = { Text("Remote Modellname") },
+                    label = { Text("Modellname auf Server") },
                     placeholder = { Text("z. B. llama3") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = apiKeyInput,
-                    onValueChange = { apiKeyInput = it },
-                    label = { Text("API Key / Token (optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp)
@@ -888,8 +889,7 @@ fun EditModelBottomSheet(
                                 supportsFileUploads,
                                 supportsVision,
                                 if (model.isRemote) remoteUrlInput.ifBlank { null } else null,
-                                if (model.isRemote) remoteModelNameInput.ifBlank { null } else null,
-                                if (model.isRemote) apiKeyInput.ifBlank { null } else null
+                                if (model is ModelInfo.Ollama) remoteModelNameInput.ifBlank { null } else null
                             )
                         },
                         shape = RoundedCornerShape(16.dp)
@@ -909,9 +909,9 @@ fun EditModelBottomSheet(
 fun AddModelBottomSheet(
     onDismiss: () -> Unit,
     onImportClick: (name: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean) -> Unit,
-    onSaveRemoteClick: (url: String, remoteModelName: String?, customName: String?, apiKey: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean) -> Unit
+    onSaveRemoteClick: (url: String, remoteModelName: String?, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, modelType: String) -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = GGUF File, 1 = Remote Link / Ollama
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Lokal, 1 = Ollama, 2 = Jarvis PC
 
     // Common/Local fields
     var nameInput by remember { mutableStateOf("") }
@@ -923,12 +923,19 @@ fun AddModelBottomSheet(
     // Remote specific fields
     var urlInput by remember { mutableStateOf("") }
     var remoteModelInput by remember { mutableStateOf("") }
-    var apiKeyInput by remember { mutableStateOf("") }
 
     val coroutineScope = rememberCoroutineScope()
     var isTestingConnection by remember { mutableStateOf(false) }
     var testResultText by remember { mutableStateOf<String?>(null) }
     var isTestSuccess by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == 1 && (urlInput.isBlank() || urlInput == "http://localhost:8000")) {
+            urlInput = "http://localhost:11434"
+        } else if (selectedTab == 2 && (urlInput.isBlank() || urlInput == "http://localhost:11434")) {
+            urlInput = "http://localhost:8000"
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -947,24 +954,39 @@ fun AddModelBottomSheet(
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
             Text(
-                text = "Wähle zwischen einem lokalen GGUF-Modell oder einem Remote-Link (Ollama / Server)",
+                text = "Wähle zwischen lokalem GGUF-Modell, Ollama oder Jarvis PC",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Tab Selection
+            // Tab Selection (3 tabs)
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("📁 GGUF Datei", fontWeight = FontWeight.Bold) }
+                    text = { Text("📁 Lokal", fontWeight = FontWeight.Bold) }
                 )
                 Tab(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("🌐 Remote Link", fontWeight = FontWeight.Bold) }
+                    onClick = {
+                        selectedTab = 1
+                        if (urlInput.isBlank() || urlInput == "http://localhost:8000") {
+                            urlInput = "http://localhost:11434"
+                        }
+                    },
+                    text = { Text("🌐 Ollama", fontWeight = FontWeight.Bold) }
+                )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = {
+                        selectedTab = 2
+                        if (urlInput.isBlank() || urlInput == "http://localhost:11434") {
+                            urlInput = "http://localhost:8000"
+                        }
+                    },
+                    text = { Text("🖥️ Jarvis PC", fontWeight = FontWeight.Bold) }
                 )
             }
 
@@ -1048,7 +1070,8 @@ fun AddModelBottomSheet(
                     Text("Datei auswählen & Importieren", fontWeight = FontWeight.Bold)
                 }
             } else {
-                // Remote Link / Ollama Form
+                // Remote Form (Ollama or Jarvis PC)
+                val typeLabel = if (selectedTab == 2) "Jarvis PC" else "Ollama"
                 OutlinedTextField(
                     value = urlInput,
                     onValueChange = {
@@ -1056,7 +1079,7 @@ fun AddModelBottomSheet(
                         testResultText = null
                     },
                     label = { Text("Server Link / Gateway URL *") },
-                    placeholder = { Text("http://localhost:8000 oder http://100.x.y.z:11434") },
+                    placeholder = { Text(if (selectedTab == 2) "http://100.x.y.z:8000" else "http://100.x.y.z:11434") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp)
@@ -1064,38 +1087,28 @@ fun AddModelBottomSheet(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                OutlinedTextField(
-                    value = remoteModelInput,
-                    onValueChange = {
-                        remoteModelInput = it
-                        testResultText = null
-                    },
-                    label = { Text("Modellname auf Server (optional)") },
-                    placeholder = { Text("z. B. llama3, qwen2.5, mistral") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                )
+                if (selectedTab == 1) {
+                    OutlinedTextField(
+                        value = remoteModelInput,
+                        onValueChange = {
+                            remoteModelInput = it
+                            testResultText = null
+                        },
+                        label = { Text("Modellname auf Server (optional)") },
+                        placeholder = { Text("z. B. llama3, qwen2.5, mistral") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
 
                 OutlinedTextField(
                     value = nameInput,
                     onValueChange = { nameInput = it },
                     label = { Text("Anzeigename (optional)") },
-                    placeholder = { Text("z. B. PC KI Gateway") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = apiKeyInput,
-                    onValueChange = { apiKeyInput = it },
-                    label = { Text("API Key / Token (optional)") },
-                    placeholder = { Text("Optional für geschützte Endpunkte") },
+                    placeholder = { Text(if (selectedTab == 2) "Jarvis PC Modell" else "Ollama Modell") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp)
@@ -1107,7 +1120,7 @@ fun AddModelBottomSheet(
                     value = descInput,
                     onValueChange = { descInput = it },
                     label = { Text("Beschreibung (optional)") },
-                    placeholder = { Text("z. B. Ollama auf PC via Tailscale") },
+                    placeholder = { Text(if (selectedTab == 2) "Verbindung zu ki-docker auf PC" else "Ollama auf PC") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp)
                 )
@@ -1158,8 +1171,8 @@ fun AddModelBottomSheet(
                             coroutineScope.launch {
                                 val engine = OllamaChatEngine(
                                     rawUrl = urlInput,
-                                    modelName = remoteModelInput.ifBlank { null },
-                                    apiKey = apiKeyInput.ifBlank { null }
+                                    modelName = if (selectedTab == 1) remoteModelInput.ifBlank { null } else null,
+                                    apiKey = null
                                 )
                                 val res = engine.testConnection()
                                 isTestingConnection = false
@@ -1200,15 +1213,16 @@ fun AddModelBottomSheet(
 
                 Button(
                     onClick = {
+                        val mType = if (selectedTab == 2) "jarvisPC" else "ollama"
                         onSaveRemoteClick(
                             urlInput.trim(),
-                            remoteModelInput.ifBlank { null },
+                            if (selectedTab == 1) remoteModelInput.ifBlank { null } else null,
                             nameInput.ifBlank { null },
-                            apiKeyInput.ifBlank { null },
                             descInput.ifBlank { null },
                             supportsThinking,
                             supportsFileUploads,
-                            supportsVision
+                            supportsVision,
+                            mType
                         )
                     },
                     enabled = urlInput.isNotBlank(),
@@ -1217,7 +1231,7 @@ fun AddModelBottomSheet(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Remote Modell speichern", fontWeight = FontWeight.Bold)
+                    Text("$typeLabel Modell speichern", fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -1341,8 +1355,8 @@ fun ModelLibraryScreenPreview() {
     JarvisTheme {
         ModelLibraryScreen(
             availableModels = listOf(
-                ModelInfo(id = "1", name = "llama-3-8b-instruct", customName = "Llama 3 Deutsch", path = "/path/1", sizeBytes = 4500000000L, supportsThinking = true),
-                ModelInfo(id = "2", name = "mistral-7b-v0.2", path = "/path/2", sizeBytes = 4100000000L, supportsFileUploads = true)
+                ModelInfo.Local(id = "1", name = "llama-3-8b-instruct", customName = "Llama 3 Deutsch", path = "/path/1", sizeBytes = 4500000000L, supportsThinking = true),
+                ModelInfo.Local(id = "2", name = "mistral-7b-v0.2", path = "/path/2", sizeBytes = 4100000000L, supportsFileUploads = true)
             ),
             currentModel = ModelInfo.SIMULATION,
             titleModelPath = "__simple__",
@@ -1350,7 +1364,7 @@ fun ModelLibraryScreenPreview() {
             onRequestFileSelection = { _, _, _, _, _ -> },
             onSaveRemoteModel = { _, _, _, _, _, _, _, _ -> },
             onDeleteModel = {},
-            onUpdateModelMetadata = { _, _, _, _, _, _, _, _, _ -> },
+            onUpdateModelMetadata = { _, _, _, _, _, _, _, _ -> },
             onSelectModel = {},
             onTitleModelSelected = {},
             onTitleTimingChanged = {},

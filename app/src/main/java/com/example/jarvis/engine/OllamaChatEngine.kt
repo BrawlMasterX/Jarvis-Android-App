@@ -93,9 +93,9 @@ class OllamaChatEngine(
                     BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { reader ->
                         var line: String?
                         while (reader.readLine().also { line = it } != null) {
-                            val token = parseTokenFromLine(line!!)
-                            if (token != null) {
-                                responseBuilder.append(token)
+                            val event = parseEventFromLine(line!!)
+                            if (event != null && event.chunk.isNotEmpty()) {
+                                responseBuilder.append(event.chunk)
                             }
                         }
                     }
@@ -123,7 +123,7 @@ class OllamaChatEngine(
         throw lastException ?: Exception("Verbindung fehlgeschlagen für $rawUrl")
     }
 
-    override fun generateResponseStream(messages: List<ChatMessage>): Flow<String> = callbackFlow {
+    override fun generateResponseStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> = callbackFlow {
         val candidates = getCandidateUrls()
         var success = false
         var lastException: Exception? = null
@@ -157,9 +157,9 @@ class OllamaChatEngine(
                     BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { reader ->
                         var line: String?
                         while (reader.readLine().also { line = it } != null) {
-                            val token = parseTokenFromLine(line!!)
-                            if (token != null && token.isNotEmpty()) {
-                                trySend(token)
+                            val event = parseEventFromLine(line!!)
+                            if (event != null && (event.chunk.isNotEmpty() || event.thinking.isNotEmpty())) {
+                                trySend(event)
                             }
                         }
                     }
@@ -191,7 +191,7 @@ class OllamaChatEngine(
         }
     }.flowOn(Dispatchers.IO)
 
-    private fun parseTokenFromLine(line: String): String? {
+    private fun parseEventFromLine(line: String): ChatStreamEvent? {
         val trimmed = line.trim()
         if (trimmed.isEmpty()) return null
         val jsonStr = if (trimmed.startsWith("data: ")) trimmed.removePrefix("data: ").trim() else trimmed
@@ -200,36 +200,67 @@ class OllamaChatEngine(
         return try {
             val json = JSONObject(jsonStr)
 
-            // 1. Ollama /api/chat format: {"message": {"content": "..."}}
+            // 1. Direct "chunk" and "thinking" fields
+            val chunkField = json.optString("chunk", "")
+            val thinkingField = json.optString("thinking", "")
+            val reasoningField = json.optString("reasoning", "")
+
+            var textContent = chunkField
+            var thoughtContent = if (thinkingField.isNotEmpty()) thinkingField else reasoningField
+
+            // 2. Fallback: Ollama /api/chat format: {"message": {"content": "...", "thinking": "..."}}
             if (json.has("message")) {
                 val msgObj = json.optJSONObject("message")
-                if (msgObj != null && msgObj.has("content")) {
-                    return msgObj.optString("content")
+                if (msgObj != null) {
+                    if (textContent.isEmpty() && msgObj.has("content")) {
+                        textContent = msgObj.optString("content", "")
+                    }
+                    if (thoughtContent.isEmpty() && msgObj.has("thinking")) {
+                        thoughtContent = msgObj.optString("thinking", "")
+                    } else if (thoughtContent.isEmpty() && msgObj.has("reasoning")) {
+                        thoughtContent = msgObj.optString("reasoning", "")
+                    }
                 }
             }
 
-            // 2. Ollama /api/generate format: {"response": "..."}
-            if (json.has("response")) {
-                return json.optString("response")
+            // 3. Fallback: Ollama /api/generate format: {"response": "..."}
+            if (textContent.isEmpty() && json.has("response")) {
+                textContent = json.optString("response", "")
             }
 
-            // 3. OpenAI /v1/chat/completions format: {"choices": [{"delta": {"content": "..."}}]}
+            // 4. Fallback: OpenAI /v1/chat/completions format: {"choices": [{"delta": {"content": "...", "thinking": "..."}}]}
             if (json.has("choices")) {
                 val choices = json.optJSONArray("choices")
                 if (choices != null && choices.length() > 0) {
                     val choice = choices.optJSONObject(0)
                     if (choice != null) {
                         val delta = choice.optJSONObject("delta")
-                        if (delta != null && delta.has("content")) {
-                            return delta.optString("content")
+                        if (delta != null) {
+                            if (textContent.isEmpty() && delta.has("content")) {
+                                textContent = delta.optString("content", "")
+                            }
+                            val reasoningContent = delta.optString("reasoning_content", "")
+                            if (thoughtContent.isEmpty() && delta.has("thinking")) {
+                                thoughtContent = delta.optString("thinking", "")
+                            } else if (thoughtContent.isEmpty() && delta.has("reasoning")) {
+                                thoughtContent = delta.optString("reasoning", "")
+                            } else if (thoughtContent.isEmpty() && reasoningContent.isNotEmpty()) {
+                                thoughtContent = reasoningContent
+                            }
                         }
-                        val text = choice.optString("text", "")
-                        if (text.isNotEmpty()) return text
+                        if (textContent.isEmpty()) {
+                            val text = choice.optString("text", "")
+                            if (text.isNotEmpty()) textContent = text
+                        }
                     }
                 }
             }
 
-            null
+            if (textContent.isNotEmpty() || thoughtContent.isNotEmpty()) {
+                ChatStreamEvent(chunk = textContent, thinking = thoughtContent)
+            } else {
+                null
+            }
         } catch (e: Exception) {
             null
         }

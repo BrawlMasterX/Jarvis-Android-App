@@ -13,7 +13,6 @@ import com.example.jarvis.ChatUiState
 import com.example.jarvis.ModelManager
 import com.example.jarvis.NotificationHelper
 import com.example.jarvis.SessionManager
-import com.example.jarvis.ui.components.parseThinkTag
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -98,7 +97,8 @@ class SendMessageUseCase @Inject constructor(
         // 2. Prepare AI Message (Streaming)
         val activeModelName = modelManager.getLocalModelName() ?: "Simulations-KI"
         var aiMsg = ChatMessage(text = "", isUser = false, senderName = "KI ($activeModelName)")
-        var rawAccumulated = ""
+        var accumulatedText = ""
+        var accumulatedThought = ""
 
         // --- CONNECTION TEST FOR OLLAMA / ENGINE ---
         val errorMsg = "Das ausgewählte Modell ($activeModelName) ist nicht erreichbar. Bitte wähle ein anderes Modell aus."
@@ -138,13 +138,17 @@ class SendMessageUseCase @Inject constructor(
 
         // 3. Start Streaming
         try {
-            modelManager.chatStream(contextMessages).collect { token ->
-                rawAccumulated += token
-                val (extractedThought, extractedText) = parseThinkTag(rawAccumulated)
+            modelManager.chatStream(contextMessages).collect { event ->
+                if (event.chunk.isNotEmpty()) {
+                    accumulatedText += event.chunk
+                }
+                if (event.thinking.isNotEmpty()) {
+                    accumulatedThought += event.thinking
+                }
 
                 aiMsg = aiMsg.copy(
-                    text = extractedText,
-                    thought = extractedThought
+                    text = accumulatedText,
+                    thought = accumulatedThought.ifBlank { null }
                 )
 
                 synchronized(currentSession.messages) {

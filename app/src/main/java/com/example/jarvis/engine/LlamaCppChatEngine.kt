@@ -36,7 +36,7 @@ class LlamaCppChatEngine(private val modelPath: String) : ChatEngine {
         }
     }
 
-    override fun generateResponseStream(messages: List<ChatMessage>): Flow<String> = callbackFlow {
+    override fun generateResponseStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> = callbackFlow {
         val prompt = constructPrompt(messages)
         val callback = object : TokenCallback {
             override fun onToken(token: Any) {
@@ -45,7 +45,7 @@ class LlamaCppChatEngine(private val modelPath: String) : ChatEngine {
                     is ByteArray -> String(token, Charsets.UTF_8)
                     else -> ""
                 }
-                trySend(decoded)
+                trySend(ChatStreamEvent(chunk = decoded))
             }
 
             override fun onComplete() {

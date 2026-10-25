@@ -11,10 +11,10 @@ class SimulatedChatEngine : ChatEngine {
         return "AI Response to: \"$lastUserMessage\" (Simuliert)"
     }
 
-    override fun generateResponseStream(messages: List<ChatMessage>): Flow<String> = flow {
+    override fun generateResponseStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> = flow {
         val lastUserMessage = messages.lastOrNull { it.isUser }?.text ?: "nothing"
         val fullResponse = "AI Response to: \"$lastUserMessage\" (Simuliert)"
-        emit(fullResponse)
+        emit(ChatStreamEvent(chunk = fullResponse))
     }
 
     override suspend fun testConnection(): Result<String> {

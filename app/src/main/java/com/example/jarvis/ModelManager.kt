@@ -7,6 +7,7 @@ import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import com.example.jarvis.engine.ChatEngine
+import com.example.jarvis.engine.ChatStreamEvent
 import com.example.jarvis.engine.LlamaCppChatEngine
 import com.example.jarvis.engine.OllamaChatEngine
 import com.example.jarvis.engine.SimulatedChatEngine
@@ -70,48 +71,7 @@ class ModelManager(private val context: Context) {
 
     fun getModelInfoForPath(path: String): ModelInfo? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val key = path.hashCode().toString()
-        val isRemote = prefs.getBoolean("meta_is_remote_$key", false)
-
-        if (isRemote) {
-            val remoteUrl = prefs.getString("meta_remote_url_$key", "") ?: ""
-            if (remoteUrl.isBlank()) return null
-            val remoteModelName = prefs.getString("meta_remote_model_$key", null)
-            val apiKey = prefs.getString("meta_remote_api_key_$key", null)
-            val customName = prefs.getString("meta_name_$key", null)
-            val description = prefs.getString("meta_desc_$key", null)
-            val supportsThinking = prefs.getBoolean("meta_thinking_$key", false)
-            val supportsFileUploads = prefs.getBoolean("meta_files_$key", false)
-            val supportsVision = prefs.getBoolean("meta_vision_$key", false)
-            val addedDate = prefs.getLong("meta_added_date_$key", System.currentTimeMillis())
-
-            val name = if (!customName.isNullOrBlank()) customName else if (!remoteModelName.isNullOrBlank()) remoteModelName else remoteUrl
-
-            return ModelInfo(
-                id = path,
-                name = name,
-                customName = customName,
-                path = path,
-                sizeBytes = 0L,
-                addedDate = addedDate,
-                isSimulation = false,
-                isRemote = true,
-                remoteUrl = remoteUrl,
-                remoteModelName = remoteModelName,
-                apiKey = apiKey,
-                description = description,
-                supportsThinking = supportsThinking,
-                supportsFileUploads = supportsFileUploads,
-                supportsVision = supportsVision
-            )
-        } else {
-            val file = File(path)
-            return if (file.exists()) {
-                getModelInfoForFile(file)
-            } else {
-                null
-            }
-        }
+        return ModelInfo.fromPrefs(path, prefs)
     }
 
     fun getSavedModels(): List<ModelInfo> {
@@ -127,14 +87,11 @@ class ModelManager(private val context: Context) {
     }
 
     private fun createEngineForModel(modelInfo: ModelInfo): ChatEngine {
-        return if (modelInfo.isRemote) {
-            OllamaChatEngine(
-                rawUrl = modelInfo.remoteUrl ?: "",
-                modelName = modelInfo.remoteModelName,
-                apiKey = modelInfo.apiKey
-            )
-        } else {
-            LlamaCppChatEngine(modelInfo.path)
+        return when (modelInfo) {
+            is ModelInfo.Local -> LlamaCppChatEngine(modelInfo.path)
+            is ModelInfo.Ollama -> OllamaChatEngine(rawUrl = modelInfo.url, modelName = modelInfo.modelName, apiKey = null)
+            is ModelInfo.JarvisPc -> OllamaChatEngine(rawUrl = modelInfo.url, modelName = null, apiKey = null)
+            is ModelInfo.Simulation -> SimulatedChatEngine()
         }
     }
 
@@ -146,36 +103,44 @@ class ModelManager(private val context: Context) {
         supportsFileUploads: Boolean,
         supportsVision: Boolean,
         remoteUrl: String? = null,
-        remoteModelName: String? = null,
-        apiKey: String? = null
+        remoteModelName: String? = null
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val editor = prefs.edit()
         val key = path.hashCode().toString()
 
-        if (!customName.isNullOrBlank()) editor.putString("meta_name_$key", customName.trim()) else editor.remove("meta_name_$key")
-        if (!description.isNullOrBlank()) editor.putString("meta_desc_$key", description.trim()) else editor.remove("meta_desc_$key")
-        editor.putBoolean("meta_thinking_$key", supportsThinking)
-        editor.putBoolean("meta_files_$key", supportsFileUploads)
-        editor.putBoolean("meta_vision_$key", supportsVision)
+        val modelInfo = getModelInfoForPath(path)
+        if (modelInfo != null) {
+            val updated = when (modelInfo) {
+                is ModelInfo.Local -> modelInfo.copy(
+                    customName = customName?.ifBlank { null },
+                    description = description?.ifBlank { null },
+                    supportsThinking = supportsThinking,
+                    supportsFileUploads = supportsFileUploads,
+                    supportsVision = supportsVision
+                )
+                is ModelInfo.Ollama -> modelInfo.copy(
+                    customName = customName?.ifBlank { null },
+                    url = remoteUrl ?: modelInfo.url,
+                    modelName = remoteModelName?.ifBlank { null },
+                    description = description?.ifBlank { null },
+                    supportsThinking = supportsThinking,
+                    supportsFileUploads = supportsFileUploads,
+                    supportsVision = supportsVision
+                )
+                is ModelInfo.JarvisPc -> modelInfo.copy(
+                    customName = customName?.ifBlank { null },
+                    url = remoteUrl ?: modelInfo.url,
+                    description = description?.ifBlank { null },
+                    supportsThinking = supportsThinking,
+                    supportsFileUploads = supportsFileUploads,
+                    supportsVision = supportsVision
+                )
+                is ModelInfo.Simulation -> modelInfo
+            }
+            updated.saveToPrefs(prefs, key)
+            refreshAvailableModels()
 
-        if (!remoteUrl.isNullOrBlank()) {
-            editor.putString("meta_remote_url_$key", remoteUrl.trim())
-        }
-        if (remoteModelName != null) {
-            if (remoteModelName.isNotBlank()) editor.putString("meta_remote_model_$key", remoteModelName.trim()) else editor.remove("meta_remote_model_$key")
-        }
-        if (apiKey != null) {
-            if (apiKey.isNotBlank()) editor.putString("meta_remote_api_key_$key", apiKey.trim()) else editor.remove("meta_remote_api_key_$key")
-        }
-
-        editor.apply()
-
-        refreshAvailableModels()
-
-        if (_currentModel.value.path == path) {
-            val updated = getModelInfoForPath(path)
-            if (updated != null) {
+            if (_currentModel.value.id == path) {
                 _currentModel.value = updated
                 chatEngine = createEngineForModel(updated)
             }
@@ -183,7 +148,7 @@ class ModelManager(private val context: Context) {
     }
 
     /**
-     * Speichert ein Remote / Link KI-Modell (z. B. Ollama / custom Gateway).
+     * Speichert ein Remote / Link KI-Modell (z. B. Ollama / Jarvis PC).
      */
     suspend fun saveRemoteModel(
         url: String,
@@ -193,7 +158,8 @@ class ModelManager(private val context: Context) {
         description: String? = null,
         supportsThinking: Boolean = false,
         supportsFileUploads: Boolean = false,
-        supportsVision: Boolean = false
+        supportsVision: Boolean = false,
+        modelType: String = "ollama"
     ): Boolean = withContext(Dispatchers.IO) {
         _isLoading.value = true
         try {
@@ -207,36 +173,49 @@ class ModelManager(private val context: Context) {
             val key = remoteId.hashCode().toString()
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-            val editor = prefs.edit()
-            editor.putBoolean("meta_is_remote_$key", true)
-            editor.putString("meta_remote_url_$key", cleanUrl)
-            if (!remoteModelName.isNullOrBlank()) editor.putString("meta_remote_model_$key", remoteModelName.trim()) else editor.remove("meta_remote_model_$key")
-            if (!apiKey.isNullOrBlank()) editor.putString("meta_remote_api_key_$key", apiKey.trim()) else editor.remove("meta_remote_api_key_$key")
-            if (!customName.isNullOrBlank()) editor.putString("meta_name_$key", customName.trim()) else editor.remove("meta_name_$key")
-            if (!description.isNullOrBlank()) editor.putString("meta_desc_$key", description.trim()) else editor.remove("meta_desc_$key")
-            editor.putBoolean("meta_thinking_$key", supportsThinking)
-            editor.putBoolean("meta_files_$key", supportsFileUploads)
-            editor.putBoolean("meta_vision_$key", supportsVision)
-            editor.putLong("meta_added_date_$key", System.currentTimeMillis())
+            val name = if (!customName.isNullOrBlank()) customName else if (!remoteModelName.isNullOrBlank()) remoteModelName else cleanUrl
+
+            val modelInfo: ModelInfo = if (modelType == "jarvisPC") {
+                ModelInfo.JarvisPc(
+                    id = remoteId,
+                    name = name,
+                    customName = customName,
+                    url = cleanUrl,
+                    description = description,
+                    supportsThinking = supportsThinking,
+                    supportsFileUploads = supportsFileUploads,
+                    supportsVision = supportsVision
+                )
+            } else {
+                ModelInfo.Ollama(
+                    id = remoteId,
+                    name = name,
+                    customName = customName,
+                    url = cleanUrl,
+                    modelName = remoteModelName,
+                    description = description,
+                    supportsThinking = supportsThinking,
+                    supportsFileUploads = supportsFileUploads,
+                    supportsVision = supportsVision
+                )
+            }
+
+            modelInfo.saveToPrefs(prefs, key)
 
             val allModels = prefs.getStringSet(KEY_ALL_MODELS, emptySet())?.toMutableSet() ?: mutableSetOf()
             allModels.add(remoteId)
-            editor.putStringSet(KEY_ALL_MODELS, allModels)
-            editor.putString(KEY_LAST_MODEL_PATH, remoteId)
-            editor.apply()
+            prefs.edit()
+                .putStringSet(KEY_ALL_MODELS, allModels)
+                .putString(KEY_LAST_MODEL_PATH, remoteId)
+                .apply()
 
-            val modelInfo = getModelInfoForPath(remoteId)
-            if (modelInfo != null) {
-                localModelPath = remoteId
-                chatEngine = createEngineForModel(modelInfo)
-                _currentModel.value = modelInfo
-                refreshAvailableModels()
-                resetInactivityTimer()
-                Log.d(TAG, "Remote model saved and switched: $cleanUrl")
-                true
-            } else {
-                false
-            }
+            localModelPath = remoteId
+            chatEngine = createEngineForModel(modelInfo)
+            _currentModel.value = modelInfo
+            refreshAvailableModels()
+            resetInactivityTimer()
+            Log.d(TAG, "Remote model saved and switched: $cleanUrl")
+            true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save remote model", e)
             false
@@ -514,7 +493,7 @@ class ModelManager(private val context: Context) {
         }
     }
 
-    fun chatStream(messages: List<ChatMessage>): Flow<String> {
+    fun chatStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> {
         resetInactivityTimer()
         return chatEngine.generateResponseStream(messages)
     }

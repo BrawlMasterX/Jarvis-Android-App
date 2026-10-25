@@ -426,7 +426,7 @@ fun MainContent(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(20.dp))
                                     .clickable {
-                                        onSwitchModel(model.path)
+                                        onSwitchModel(model.id)
                                     }
                             ) {
                                 Row(
@@ -938,7 +938,7 @@ fun MainScreenPreview() {
             uiState = ChatUiState(
                 chatHistory = listOf(
                     ChatMessage(id = "1", text = "Hallo JARVIS!", isUser = true),
-                    ChatMessage(id = "2", text = "Hallo! Wie kann ich dir heute helfen?", isUser = false)
+                    ChatMessage(id = "2", text = "Hallo!  ", isUser = false)
                 ),
                 isLoading = false
             ),
@@ -948,8 +948,8 @@ fun MainScreenPreview() {
             ),
             currentModel = ModelInfo.SIMULATION,
             availableModels = listOf(
-                ModelInfo(id = "1", name = "Llama-3-8B", path = "/path/1", supportsThinking = true),
-                ModelInfo(id = "2", name = "Mistral-7B", path = "/path/2", supportsFileUploads = true)
+                ModelInfo.Local(id = "1", name = "Llama-3-8B", path = "/path/1", supportsThinking = true),
+                ModelInfo.Local(id = "2", name = "Mistral-7B", path = "/path/2", supportsFileUploads = true)
             ),
             onSendMessage = {},
             onCreateNewChat = {},
