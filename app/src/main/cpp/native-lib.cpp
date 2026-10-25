@@ -125,8 +125,9 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChat(
         int num_threads = std::min(6, std::max(2, hardware_threads));
 
         llama_context_params ctx_params = llama_context_default_params();
-        ctx_params.n_ctx = 32768; // 32k Context Window for modern mobile devices (e.g. Samsung S25)
-        ctx_params.n_batch = 512;
+        uint32_t model_n_ctx = llama_model_n_ctx_train(g_model);
+        ctx_params.n_ctx = (model_n_ctx > 0) ? std::min((uint32_t)32768, model_n_ctx) : 4096;
+        ctx_params.n_batch = 2048;
         ctx_params.n_ubatch = 512;
         ctx_params.n_threads = num_threads;
         ctx_params.n_threads_batch = num_threads;
@@ -158,11 +159,22 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChat(
     }
     prompt_tokens.resize(n_prompt_tokens);
 
-    // Evaluate prompt tokens
-    llama_batch batch = llama_batch_get_one(prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()));
-    if (llama_decode(ctx, batch) != 0) {
+    const int32_t n_prompt = static_cast<int32_t>(prompt_tokens.size());
+    const int32_t ctx_n_ctx = static_cast<int32_t>(llama_n_ctx(ctx));
+    if (n_prompt > ctx_n_ctx) {
         llama_free(ctx);
-        return env->NewStringUTF("Fehler: Evaluierung des Prompts fehlgeschlagen.");
+        return env->NewStringUTF("Fehler: Prompt-Länge überschreitet das Kontextfenster des Modells.");
+    }
+
+    // Evaluate prompt tokens in chunks of n_batch
+    const int32_t n_batch = static_cast<int32_t>(llama_n_batch(ctx));
+    for (int32_t i = 0; i < n_prompt; i += n_batch) {
+        int32_t n_eval = std::min(n_prompt - i, n_batch);
+        llama_batch batch = llama_batch_get_one(&prompt_tokens[i], n_eval);
+        if (llama_decode(ctx, batch) != 0) {
+            llama_free(ctx);
+            return env->NewStringUTF("Fehler: Evaluierung des Prompts fehlgeschlagen.");
+        }
     }
 
     // Sampling chain init
@@ -295,8 +307,9 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
         int num_threads = std::min(6, std::max(2, hardware_threads));
 
         llama_context_params ctx_params = llama_context_default_params();
-        ctx_params.n_ctx = 32768; // 32k Context Window for modern mobile devices (e.g. Samsung S25)
-        ctx_params.n_batch = 512;
+        uint32_t model_n_ctx = llama_model_n_ctx_train(g_model);
+        ctx_params.n_ctx = (model_n_ctx > 0) ? std::min((uint32_t)32768, model_n_ctx) : 4096;
+        ctx_params.n_batch = 2048;
         ctx_params.n_ubatch = 512;
         ctx_params.n_threads = num_threads;
         ctx_params.n_threads_batch = num_threads;
@@ -330,12 +343,24 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
     }
     prompt_tokens.resize(n_prompt_tokens);
 
-    // Evaluate prompt tokens
-    llama_batch batch = llama_batch_get_one(prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()));
-    if (llama_decode(ctx, batch) != 0) {
+    const int32_t n_prompt = static_cast<int32_t>(prompt_tokens.size());
+    const int32_t ctx_n_ctx = static_cast<int32_t>(llama_n_ctx(ctx));
+    if (n_prompt > ctx_n_ctx) {
         llama_free(ctx);
-        sendError("Fehler: Evaluierung des Prompts fehlgeschlagen.");
+        sendError("Fehler: Prompt-Länge (" + std::to_string(n_prompt) + " Tokens) überschreitet das Kontextfenster (" + std::to_string(ctx_n_ctx) + " Tokens).");
         return;
+    }
+
+    // Evaluate prompt tokens in chunks of n_batch
+    const int32_t n_batch = static_cast<int32_t>(llama_n_batch(ctx));
+    for (int32_t i = 0; i < n_prompt; i += n_batch) {
+        int32_t n_eval = std::min(n_prompt - i, n_batch);
+        llama_batch batch = llama_batch_get_one(&prompt_tokens[i], n_eval);
+        if (llama_decode(ctx, batch) != 0) {
+            llama_free(ctx);
+            sendError("Fehler: Evaluierung des Prompts fehlgeschlagen.");
+            return;
+        }
     }
 
     // Sampling chain init
@@ -361,10 +386,18 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
         int n_piece = llama_token_to_piece(vocab, id, piece, sizeof(piece), 0, true);
         if (n_piece > 0) {
             jbyteArray jbyteArray = env->NewByteArray(n_piece);
-            env->SetByteArrayRegion(jbyteArray, 0, n_piece, reinterpret_cast<const jbyte*>(piece));
-            env->CallVoidMethod(callback, onTokenMethod, jbyteArray);
-            env->DeleteLocalRef(jbyteArray);
-            generated_count++;
+            if (jbyteArray != nullptr) {
+                env->SetByteArrayRegion(jbyteArray, 0, n_piece, reinterpret_cast<const jbyte*>(piece));
+                env->CallVoidMethod(callback, onTokenMethod, jbyteArray);
+                env->DeleteLocalRef(jbyteArray);
+
+                if (env->ExceptionCheck()) {
+                    LOGE("JNI Exception occurred during onToken callback, aborting generation.");
+                    env->ExceptionClear();
+                    break;
+                }
+                generated_count++;
+            }
         }
 
         llama_batch next_batch = llama_batch_get_one(&id, 1);
@@ -388,5 +421,9 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
         env->DeleteLocalRef(jpiece);
     }
 
-    env->CallVoidMethod(callback, onCompleteMethod);
+    if (!env->ExceptionCheck()) {
+        env->CallVoidMethod(callback, onCompleteMethod);
+    } else {
+        env->ExceptionClear();
+    }
 }

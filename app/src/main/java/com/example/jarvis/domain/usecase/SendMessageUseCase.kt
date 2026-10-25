@@ -66,7 +66,8 @@ class SendMessageUseCase @Inject constructor(
         val titleModel = modelManager.getTitleModelPath()
         val isSimple = titleModel.isNullOrBlank() || titleModel == "__simple__"
         val timing = if (isSimple) "during" else modelManager.getTitleGenerationTiming()
-        val isFirstMessage = (currentSession.title == "Neuer Chat" || currentSession.title == "Chat") && safeGetMessages().size == 1
+        val userMessageCount = safeGetMessages().count { it.isUser }
+        val isFirstMessage = (currentSession.title == "Neuer Chat" || currentSession.title == "Chat") && userMessageCount == 1
 
         fun launchTitleGeneration() {
             if ((currentSession.title == "Neuer Chat" || currentSession.title == "Chat") && sessionManager.getSession(currentSession.id) != null) {
@@ -95,6 +96,29 @@ class SendMessageUseCase @Inject constructor(
         val activeModelName = modelManager.getLocalModelName() ?: "Simulations-KI"
         var aiMsg = ChatMessage(text = "", isUser = false, senderName = "KI ($activeModelName)")
         var rawAccumulated = ""
+
+        // --- CONNECTION TEST FOR OLLAMA ---
+        try {
+            val connectionResult = modelManager.testCurrentEngine()
+            if (connectionResult.isFailure) {
+                onUiStateUpdate(initialUiState.copy(
+                    activeSession = currentSession,
+                    chatHistory = safeGetMessages(),
+                    isLoading = false,
+                    showModelSelectionSheet = true
+                ))
+                return 
+            }
+        } catch (e: Exception) {
+            onUiStateUpdate(initialUiState.copy(
+                activeSession = currentSession,
+                chatHistory = safeGetMessages(),
+                isLoading = false,
+                showModelSelectionSheet = true
+            ))
+            return
+        }
+        // ----------------------------------
 
         val contextMessages = safeGetMessages() // send context including user msg
 

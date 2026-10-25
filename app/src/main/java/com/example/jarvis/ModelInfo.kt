@@ -16,6 +16,10 @@ data class ModelInfo(
     val sizeBytes: Long = 0L,
     val addedDate: Long = System.currentTimeMillis(),
     val isSimulation: Boolean = false,
+    val isRemote: Boolean = false,
+    val remoteUrl: String? = null,
+    val remoteModelName: String? = null,
+    val apiKey: String? = null,
     val description: String? = null,
     val supportsThinking: Boolean = false,
     val supportsFileUploads: Boolean = false,
@@ -27,6 +31,7 @@ data class ModelInfo(
     val formattedSize: String
         get() {
             if (isSimulation) return "Prototyp"
+            if (isRemote) return "Remote Link (${remoteUrl?.take(25) ?: "Ollama"})"
             if (sizeBytes <= 0) return ""
             val gb = sizeBytes / (1024.0 * 1024.0 * 1024.0)
             return if (gb >= 1.0) {

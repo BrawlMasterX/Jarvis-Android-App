@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
+import com.example.jarvis.engine.OllamaChatEngine
 import com.example.jarvis.ui.theme.JarvisTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -129,12 +130,32 @@ class ModelLibraryActivity : ComponentActivity() {
                             }
                             fileSelector.launch(intent)
                         },
+                        onSaveRemoteModel = { url, remoteModelName, customName, apiKey, desc, thinking, files, vision ->
+                            lifecycleScope.launch {
+                                val success = modelManager.saveRemoteModel(
+                                    url = url,
+                                    remoteModelName = remoteModelName,
+                                    customName = customName,
+                                    apiKey = apiKey,
+                                    description = desc,
+                                    supportsThinking = thinking,
+                                    supportsFileUploads = files,
+                                    supportsVision = vision
+                                )
+                                if (success) {
+                                    Toast.makeText(this@ModelLibraryActivity, "Remote Modell hinzugefügt!", Toast.LENGTH_SHORT).show()
+                                    navigateToMainActivity()
+                                } else {
+                                    Toast.makeText(this@ModelLibraryActivity, "Fehler beim Speichern des Remote Modells!", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
                         onDeleteModel = { modelInfo ->
                             modelManager.removeModel(modelInfo.path)
                             Toast.makeText(this@ModelLibraryActivity, "Gelöscht", Toast.LENGTH_SHORT).show()
                         },
-                        onUpdateModelMetadata = { path, name, desc, thinking, files, vision ->
-                            modelManager.updateModelMetadata(path, name, desc, thinking, files, vision)
+                        onUpdateModelMetadata = { path, name, desc, thinking, files, vision, remoteUrl, remoteModelName, apiKey ->
+                            modelManager.updateModelMetadata(path, name, desc, thinking, files, vision, remoteUrl, remoteModelName, apiKey)
                             Toast.makeText(this@ModelLibraryActivity, "Modell aktualisiert", Toast.LENGTH_SHORT).show()
                         },
                         onSelectModel = { modelInfo ->
@@ -190,8 +211,9 @@ fun ModelLibraryScreen(
     titleModelPath: String?,
     titleTiming: String,
     onRequestFileSelection: (String?, String?, Boolean, Boolean, Boolean) -> Unit,
+    onSaveRemoteModel: (url: String, remoteModelName: String?, customName: String?, apiKey: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean) -> Unit,
     onDeleteModel: (ModelInfo) -> Unit,
-    onUpdateModelMetadata: (String, String?, String?, Boolean, Boolean, Boolean) -> Unit,
+    onUpdateModelMetadata: (path: String, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, remoteUrl: String?, remoteModelName: String?, apiKey: String?) -> Unit,
     onSelectModel: (ModelInfo) -> Unit,
     onTitleModelSelected: (String?) -> Unit,
     onTitleTimingChanged: (String) -> Unit,
@@ -275,7 +297,7 @@ fun ModelLibraryScreen(
                                 )
                             }
 
-                            // Auswählen-Button (Hacken)
+                            // Auswählen-Button (Haken)
                             IconButton(
                                 onClick = { onSelectModel(ModelInfo.SIMULATION) },
                                 modifier = Modifier
@@ -345,7 +367,7 @@ fun ModelLibraryScreen(
 
                                 Spacer(modifier = Modifier.width(4.dp))
 
-                                // Auswählen-Button (Hacken)
+                                // Auswählen-Button (Haken)
                                 IconButton(
                                     onClick = { onSelectModel(modelInfo) },
                                     modifier = Modifier
@@ -373,12 +395,15 @@ fun ModelLibraryScreen(
                             }
 
                             // Capability Badges
-                            if (modelInfo.supportsThinking || modelInfo.supportsFileUploads || modelInfo.supportsVision) {
+                            if (modelInfo.isRemote || modelInfo.supportsThinking || modelInfo.supportsFileUploads || modelInfo.supportsVision) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    if (modelInfo.isRemote) {
+                                        CapabilityChip(text = "🌐 Remote Link")
+                                    }
                                     if (modelInfo.supportsThinking) {
                                         CapabilityChip(text = "🧠 Thinking")
                                     }
@@ -462,14 +487,17 @@ fun ModelLibraryScreen(
                         modelToEdit = null
                         modelToDelete = toDelete
                     },
-                    onSave = { customName, desc, thinking, files, vision ->
+                    onSave = { customName, desc, thinking, files, vision, remoteUrl, remoteModelName, apiKey ->
                         onUpdateModelMetadata(
                             modelToEdit!!.path,
                             customName,
                             desc,
                             thinking,
                             files,
-                            vision
+                            vision,
+                            remoteUrl,
+                            remoteModelName,
+                            apiKey
                         )
                         modelToEdit = null
                     }
@@ -483,6 +511,10 @@ fun ModelLibraryScreen(
                     onImportClick = { name, desc, thinking, files, vision ->
                         showAddModelSheet = false
                         onRequestFileSelection(name, desc, thinking, files, vision)
+                    },
+                    onSaveRemoteClick = { url, remoteModelName, customName, apiKey, desc, thinking, files, vision ->
+                        showAddModelSheet = false
+                        onSaveRemoteModel(url, remoteModelName, customName, apiKey, desc, thinking, files, vision)
                     }
                 )
             }
@@ -694,13 +726,18 @@ fun EditModelBottomSheet(
     model: ModelInfo,
     onDismiss: () -> Unit,
     onDeleteRequest: () -> Unit,
-    onSave: (customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean) -> Unit
+    onSave: (customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, remoteUrl: String?, remoteModelName: String?, apiKey: String?) -> Unit
 ) {
     var customNameInput by remember { mutableStateOf(model.customName ?: "") }
     var descriptionInput by remember { mutableStateOf(model.description ?: "") }
     var supportsThinking by remember { mutableStateOf(model.supportsThinking) }
     var supportsFileUploads by remember { mutableStateOf(model.supportsFileUploads) }
     var supportsVision by remember { mutableStateOf(model.supportsVision) }
+
+    // Remote specific
+    var remoteUrlInput by remember { mutableStateOf(model.remoteUrl ?: "") }
+    var remoteModelNameInput by remember { mutableStateOf(model.remoteModelName ?: "") }
+    var apiKeyInput by remember { mutableStateOf(model.apiKey ?: "") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -715,16 +752,52 @@ fun EditModelBottomSheet(
                 .verticalScroll(rememberScrollState())
         ) {
             Text(
-                text = "Modell bearbeiten",
+                text = if (model.isRemote) "Remote Modell bearbeiten" else "Modell bearbeiten",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
             Text(
-                text = "Passe Name, Beschreibung und Fähigkeiten an",
+                text = "Passe Name, Einstellungen und Fähigkeiten an",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(16.dp))
+
+            if (model.isRemote) {
+                OutlinedTextField(
+                    value = remoteUrlInput,
+                    onValueChange = { remoteUrlInput = it },
+                    label = { Text("Server Link / Gateway URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = remoteModelNameInput,
+                    onValueChange = { remoteModelNameInput = it },
+                    label = { Text("Remote Modellname") },
+                    placeholder = { Text("z. B. llama3") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = { Text("API Key / Token (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+            }
 
             OutlinedTextField(
                 value = customNameInput,
@@ -813,7 +886,10 @@ fun EditModelBottomSheet(
                                 descriptionInput.ifBlank { null },
                                 supportsThinking,
                                 supportsFileUploads,
-                                supportsVision
+                                supportsVision,
+                                if (model.isRemote) remoteUrlInput.ifBlank { null } else null,
+                                if (model.isRemote) remoteModelNameInput.ifBlank { null } else null,
+                                if (model.isRemote) apiKeyInput.ifBlank { null } else null
                             )
                         },
                         shape = RoundedCornerShape(16.dp)
@@ -832,13 +908,27 @@ fun EditModelBottomSheet(
 @Composable
 fun AddModelBottomSheet(
     onDismiss: () -> Unit,
-    onImportClick: (name: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean) -> Unit
+    onImportClick: (name: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean) -> Unit,
+    onSaveRemoteClick: (url: String, remoteModelName: String?, customName: String?, apiKey: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean) -> Unit
 ) {
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = GGUF File, 1 = Remote Link / Ollama
+
+    // Common/Local fields
     var nameInput by remember { mutableStateOf("") }
     var descInput by remember { mutableStateOf("") }
     var supportsThinking by remember { mutableStateOf(false) }
     var supportsFileUploads by remember { mutableStateOf(false) }
     var supportsVision by remember { mutableStateOf(false) }
+
+    // Remote specific fields
+    var urlInput by remember { mutableStateOf("") }
+    var remoteModelInput by remember { mutableStateOf("") }
+    var apiKeyInput by remember { mutableStateOf("") }
+
+    val coroutineScope = rememberCoroutineScope()
+    var isTestingConnection by remember { mutableStateOf(false) }
+    var testResultText by remember { mutableStateOf<String?>(null) }
+    var isTestSuccess by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -853,91 +943,282 @@ fun AddModelBottomSheet(
                 .verticalScroll(rememberScrollState())
         ) {
             Text(
-                text = "Neues Modell importieren",
+                text = "Neues Modell hinzufügen",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
             Text(
-                text = "Gib Daten ein und wähle anschließend eine .gguf-Datei",
+                text = "Wähle zwischen einem lokalen GGUF-Modell oder einem Remote-Link (Ollama / Server)",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            OutlinedTextField(
-                value = nameInput,
-                onValueChange = { nameInput = it },
-                label = { Text("Anzeigename (optional)") },
-                placeholder = { Text("Standard: Dateiname") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = descInput,
-                onValueChange = { descInput = it },
-                label = { Text("Beschreibung (optional)") },
-                placeholder = { Text("z. B. Llama 3 8B Deutsch") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
-            )
+            // Tab Selection
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text("📁 GGUF Datei", fontWeight = FontWeight.Bold) }
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text("🌐 Remote Link", fontWeight = FontWeight.Bold) }
+                )
+            }
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            Text(
-                text = "Fähigkeiten einstellen",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
-            )
+            if (selectedTab == 0) {
+                // Local GGUF File Form
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    label = { Text("Anzeigename (optional)") },
+                    placeholder = { Text("Standard: Dateiname") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                )
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-            SwitchRow(
-                title = "🧠 Denkprozess (<think>)",
-                subtitle = "Unterstützt Denkschritte / Reasoning",
-                checked = supportsThinking,
-                onCheckedChange = { supportsThinking = it }
-            )
+                OutlinedTextField(
+                    value = descInput,
+                    onValueChange = { descInput = it },
+                    label = { Text("Beschreibung (optional)") },
+                    placeholder = { Text("z. B. Llama 3 8B Deutsch") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                )
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(20.dp))
 
-            SwitchRow(
-                title = "📁 Datei-Uploads",
-                subtitle = "Verarbeitet Dateien im Chat",
-                checked = supportsFileUploads,
-                onCheckedChange = { supportsFileUploads = it }
-            )
+                Text(
+                    text = "Fähigkeiten einstellen",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-            SwitchRow(
-                title = "👁️ Vision",
-                subtitle = "Verarbeitet Bild-Dateien",
-                checked = supportsVision,
-                onCheckedChange = { supportsVision = it }
-            )
+                SwitchRow(
+                    title = "🧠 Denkprozess (<think>)",
+                    subtitle = "Unterstützt Denkschritte / Reasoning",
+                    checked = supportsThinking,
+                    onCheckedChange = { supportsThinking = it }
+                )
 
-            Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-            Button(
-                onClick = {
-                    onImportClick(
-                        nameInput.ifBlank { null },
-                        descInput.ifBlank { null },
-                        supportsThinking,
-                        supportsFileUploads,
-                        supportsVision
+                SwitchRow(
+                    title = "📁 Datei-Uploads",
+                    subtitle = "Verarbeitet Dateien im Chat",
+                    checked = supportsFileUploads,
+                    onCheckedChange = { supportsFileUploads = it }
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                SwitchRow(
+                    title = "👁️ Vision",
+                    subtitle = "Verarbeitet Bild-Dateien",
+                    checked = supportsVision,
+                    onCheckedChange = { supportsVision = it }
+                )
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                Button(
+                    onClick = {
+                        onImportClick(
+                            nameInput.ifBlank { null },
+                            descInput.ifBlank { null },
+                            supportsThinking,
+                            supportsFileUploads,
+                            supportsVision
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Datei auswählen & Importieren", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                // Remote Link / Ollama Form
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = {
+                        urlInput = it
+                        testResultText = null
+                    },
+                    label = { Text("Server Link / Gateway URL *") },
+                    placeholder = { Text("http://localhost:8000 oder http://100.x.y.z:11434") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = remoteModelInput,
+                    onValueChange = {
+                        remoteModelInput = it
+                        testResultText = null
+                    },
+                    label = { Text("Modellname auf Server (optional)") },
+                    placeholder = { Text("z. B. llama3, qwen2.5, mistral") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    label = { Text("Anzeigename (optional)") },
+                    placeholder = { Text("z. B. PC KI Gateway") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = { Text("API Key / Token (optional)") },
+                    placeholder = { Text("Optional für geschützte Endpunkte") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = descInput,
+                    onValueChange = { descInput = it },
+                    label = { Text("Beschreibung (optional)") },
+                    placeholder = { Text("z. B. Ollama auf PC via Tailscale") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Text(
+                    text = "Fähigkeiten einstellen",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                SwitchRow(
+                    title = "🧠 Denkprozess (<think>)",
+                    subtitle = "Unterstützt Denkschritte / Reasoning",
+                    checked = supportsThinking,
+                    onCheckedChange = { supportsThinking = it }
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                SwitchRow(
+                    title = "📁 Datei-Uploads",
+                    subtitle = "Verarbeitet Dateien im Chat",
+                    checked = supportsFileUploads,
+                    onCheckedChange = { supportsFileUploads = it }
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                SwitchRow(
+                    title = "👁️ Vision",
+                    subtitle = "Verarbeitet Bild-Dateien",
+                    checked = supportsVision,
+                    onCheckedChange = { supportsVision = it }
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Verbindung testen Button & Result
+                OutlinedButton(
+                    onClick = {
+                        if (urlInput.isNotBlank()) {
+                            isTestingConnection = true
+                            testResultText = null
+                            coroutineScope.launch {
+                                val engine = OllamaChatEngine(
+                                    rawUrl = urlInput,
+                                    modelName = remoteModelInput.ifBlank { null },
+                                    apiKey = apiKeyInput.ifBlank { null }
+                                )
+                                val res = engine.testConnection()
+                                isTestingConnection = false
+                                res.onSuccess {
+                                    isTestSuccess = true
+                                    testResultText = it
+                                }.onFailure { e ->
+                                    isTestSuccess = false
+                                    testResultText = "Fehler: ${e.message ?: "Server nicht erreichbar"}"
+                                }
+                            }
+                        }
+                    },
+                    enabled = urlInput.isNotBlank() && !isTestingConnection,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    if (isTestingConnection) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Verbindung wird getestet...")
+                    } else {
+                        Text("Verbindung testen")
+                    }
+                }
+
+                if (testResultText != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = testResultText!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isTestSuccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold
                     )
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Datei auswählen & Importieren", fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Button(
+                    onClick = {
+                        onSaveRemoteClick(
+                            urlInput.trim(),
+                            remoteModelInput.ifBlank { null },
+                            nameInput.ifBlank { null },
+                            apiKeyInput.ifBlank { null },
+                            descInput.ifBlank { null },
+                            supportsThinking,
+                            supportsFileUploads,
+                            supportsVision
+                        )
+                    },
+                    enabled = urlInput.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Remote Modell speichern", fontWeight = FontWeight.Bold)
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -1067,8 +1348,9 @@ fun ModelLibraryScreenPreview() {
             titleModelPath = "__simple__",
             titleTiming = "after",
             onRequestFileSelection = { _, _, _, _, _ -> },
+            onSaveRemoteModel = { _, _, _, _, _, _, _, _ -> },
             onDeleteModel = {},
-            onUpdateModelMetadata = { _, _, _, _, _, _ -> },
+            onUpdateModelMetadata = { _, _, _, _, _, _, _, _, _ -> },
             onSelectModel = {},
             onTitleModelSelected = {},
             onTitleTimingChanged = {},

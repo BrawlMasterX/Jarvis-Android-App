@@ -16,4 +16,8 @@ class SimulatedChatEngine : ChatEngine {
         val fullResponse = "AI Response to: \"$lastUserMessage\" (Simuliert)"
         emit(fullResponse)
     }
+
+    override suspend fun testConnection(): Result<String> {
+        return Result.success("Simulation active")
+    }
 }

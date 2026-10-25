@@ -154,6 +154,8 @@ fun MainScreen(
         },
         onSwitchToSimulation = { chatViewModel.switchToSimulation() },
         onSwitchModel = { path -> chatViewModel.switchModel(path) },
+        onShowModelSelection = { chatViewModel.showModelSelectionSheet() },
+        onDismissModelSelection = { chatViewModel.dismissModelSelectionSheet() },
         getFolders = { sessionViewModel.getFolders() }
     )
 }
@@ -179,6 +181,8 @@ fun MainContent(
     onRegenerateMessage: (ChatMessage) -> Unit = {},
     onSwitchToSimulation: () -> Unit,
     onSwitchModel: (String) -> Unit,
+    onShowModelSelection: () -> Unit,
+    onDismissModelSelection: () -> Unit = {},
     getFolders: () -> List<String>,
     drawerState: DrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 ) {
@@ -189,9 +193,6 @@ fun MainContent(
     var textInput by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-
-    // Model selection sheet
-    var showModelSelectionSheet by remember { mutableStateOf(false) }
 
     // Dialog & UI states for Session management and Message editing
     var sessionToRename by remember { mutableStateOf<ChatSession?>(null) }
@@ -337,9 +338,11 @@ fun MainContent(
     }
 
     // Professional Model Selection Sheet
-    if (showModelSelectionSheet) {
+    if (uiState.showModelSelectionSheet) {
         ModalBottomSheet(
-            onDismissRequest = { showModelSelectionSheet = false },
+            onDismissRequest = { 
+                onDismissModelSelection()
+            },
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
@@ -353,7 +356,7 @@ fun MainContent(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Wähle das aktive KI-Modell für deine Anfragen",
+                    text = "Wähle das aktive KI-Modell für deine Unterhaltung aus.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -371,15 +374,9 @@ fun MainContent(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "Keine eigenen Modelle geladen",
+                                text = "Keine Modelle verfügbar",
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Lade ein GGUF-Modell in der Model Library herunter oder hoch.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -399,7 +396,6 @@ fun MainContent(
                                     .clip(RoundedCornerShape(20.dp))
                                     .clickable {
                                         onSwitchModel(model.path)
-                                        showModelSelectionSheet = false
                                     }
                             ) {
                                 Row(
@@ -407,59 +403,13 @@ fun MainContent(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = model.displayName,
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            if (model.formattedSize.isNotBlank()) {
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = "• ${model.formattedSize}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-
-                                        if (!model.description.isNullOrBlank()) {
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text(
-                                                text = model.description,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-
-                                        // Capability Badges
-                                        if (model.supportsThinking || model.supportsFileUploads || model.supportsVision) {
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                if (model.supportsThinking) {
-                                                    CapabilityChip(text = "🧠 Thinking")
-                                                }
-                                                if (model.supportsFileUploads) {
-                                                    CapabilityChip(text = "📁 Uploads")
-                                                }
-                                                if (model.supportsVision) {
-                                                    CapabilityChip(text = "👁️ Vision")
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    if (isSelected) {
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Aktiv",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(24.dp)
+                                        Text(
+                                            text = model.displayName,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                         )
+                                    }
+                                    if (isSelected) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     }
                                 }
                             }
@@ -471,25 +421,18 @@ fun MainContent(
 
                 Button(
                     onClick = {
-                        showModelSelectionSheet = false
                         context.startActivity(Intent(context, ModelLibraryActivity::class.java))
                     },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Model Library öffnen", fontWeight = FontWeight.Bold)
+                    Text("Model Library öffnen")
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
+
 
     // Sidebar
     ModalNavigationDrawer(
@@ -714,7 +657,7 @@ fun MainContent(
                                     .clip(CircleShape)
                                     .clickable {
                                         keyboardController?.hide()
-                                        showModelSelectionSheet = true
+                                        onShowModelSelection()
                                     }
                             ) {
                                 Row(
@@ -986,6 +929,7 @@ fun MainScreenPreview() {
             onDeleteSession = {},
             onSwitchToSimulation = {},
             onSwitchModel = {},
+            onShowModelSelection = {},
             getFolders = { listOf("Arbeit") },
             drawerState = drawerState,
         )

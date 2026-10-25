@@ -68,6 +68,14 @@ class LlamaCppChatEngine(private val modelPath: String) : ChatEngine {
         }
     }.flowOn(Dispatchers.IO)
 
+    override suspend fun testConnection(): Result<String> = withContext(Dispatchers.IO) {
+        if (modelPath.isNotBlank()) {
+            Result.success("Model path provided: $modelPath")
+        } else {
+            Result.failure(Exception("Model path is empty"))
+        }
+    }
+
     private fun constructPrompt(messages: List<ChatMessage>): String {
         val maxPromptChars = 80000 // Safely fits within 32k token context
         val currentMessages = messages.toList()

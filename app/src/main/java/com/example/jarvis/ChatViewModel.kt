@@ -12,12 +12,17 @@ import javax.inject.Inject
 /**
  * UI State für den Chat.
  */
+/**
+ * UI State für den Chat.
+ */
 data class ChatUiState(
     val activeSession: ChatSession? = null,
     val chatHistory: List<ChatMessage> = emptyList(),
     val isLoading: Boolean = false,
-    val modelName: String? = null
+    val modelName: String? = null,
+    val showModelSelectionSheet: Boolean = false
 )
+
 
 @HiltViewModel
 class ChatViewModel @Inject constructor(
@@ -255,15 +260,25 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    fun showModelSelectionSheet() {
+        _uiState.update { it.copy(showModelSelectionSheet = true) }
+    }
+
+    fun dismissModelSelectionSheet() {
+        _uiState.update { it.copy(showModelSelectionSheet = false) }
+    }
+
     fun switchModel(path: String) {
         viewModelScope.launch {
             modelManager.switchModel(path)
+            dismissModelSelectionSheet()
         }
     }
 
     fun switchToSimulation() {
         viewModelScope.launch {
             modelManager.switchToSimulation()
+            dismissModelSelectionSheet()
         }
     }
 
