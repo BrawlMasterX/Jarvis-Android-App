@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -152,8 +153,8 @@ fun MainScreen(
         onRegenerateMessage = { message ->
             chatViewModel.regenerateAiResponse(message.id) { sessionViewModel.refreshSessionList() }
         },
-        onSwitchToSimulation = { chatViewModel.switchToSimulation() },
-        onSwitchModel = { path -> chatViewModel.switchModel(path) },
+        onSwitchToSimulation = { chatViewModel.switchToSimulation { sessionViewModel.refreshSessionList() } },
+        onSwitchModel = { path -> chatViewModel.switchModel(path) { sessionViewModel.refreshSessionList() } },
         onShowModelSelection = { chatViewModel.showModelSelectionSheet() },
         onDismissModelSelection = { chatViewModel.dismissModelSelectionSheet() },
         getFolders = { sessionViewModel.getFolders() }
@@ -363,7 +364,37 @@ fun MainContent(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                if (availableModels.isEmpty()) {
+                uiState.modelUnreachableError?.let { errorMsg ->
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = errorMsg,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+
+                val selectableModels = availableModels.filter { !it.isSimulation }
+                if (selectableModels.isEmpty()) {
                     Card(
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -385,7 +416,7 @@ fun MainContent(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.heightIn(max = 360.dp)
                     ) {
-                        items(availableModels, key = { it.id }) { model ->
+                        items(selectableModels, key = { it.id }) { model ->
                             val isSelected = currentModel.id == model.id
                             Surface(
                                 shape = RoundedCornerShape(20.dp),

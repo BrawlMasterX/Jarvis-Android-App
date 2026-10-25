@@ -20,7 +20,9 @@ data class ChatUiState(
     val chatHistory: List<ChatMessage> = emptyList(),
     val isLoading: Boolean = false,
     val modelName: String? = null,
-    val showModelSelectionSheet: Boolean = false
+    val showModelSelectionSheet: Boolean = false,
+    val modelUnreachableError: String? = null,
+    val pendingAutoResendPrompt: String? = null
 )
 
 
@@ -116,12 +118,7 @@ class ChatViewModel @Inject constructor(
         sessionManager.deleteSession(sessionId)
 
         if (currentActiveId == sessionId) {
-            val remainingSessions = sessionManager.getSessions()
-            if (remainingSessions.isNotEmpty()) {
-                loadSession(remainingSessions.first())
-            } else {
-                createNewChat()
-            }
+            createNewChat()
         } else {
             AppState.currentActiveSessionId = _uiState.value.activeSession?.id
         }
@@ -131,6 +128,13 @@ class ChatViewModel @Inject constructor(
     fun sendMessage(text: String, onSessionUpdated: () -> Unit = {}) {
         if (text.isBlank()) return
         stopGeneration()
+
+        _uiState.update {
+            it.copy(
+                modelUnreachableError = null,
+                pendingAutoResendPrompt = null
+            )
+        }
 
         val currentSession = _uiState.value.activeSession ?: createNewChat()
 
@@ -265,20 +269,43 @@ class ChatViewModel @Inject constructor(
     }
 
     fun dismissModelSelectionSheet() {
-        _uiState.update { it.copy(showModelSelectionSheet = false) }
+        _uiState.update { it.copy(showModelSelectionSheet = false, modelUnreachableError = null) }
     }
 
-    fun switchModel(path: String) {
+    fun switchModel(path: String, onSessionUpdated: () -> Unit = {}) {
         viewModelScope.launch {
             modelManager.switchModel(path)
             dismissModelSelectionSheet()
+            checkAndPerformAutoResend(onSessionUpdated)
         }
     }
 
-    fun switchToSimulation() {
+    fun switchToSimulation(onSessionUpdated: () -> Unit = {}) {
         viewModelScope.launch {
             modelManager.switchToSimulation()
             dismissModelSelectionSheet()
+            checkAndPerformAutoResend(onSessionUpdated)
+        }
+    }
+
+    private fun checkAndPerformAutoResend(onSessionUpdated: () -> Unit = {}) {
+        val promptToResend = _uiState.value.pendingAutoResendPrompt
+        if (!promptToResend.isNullOrBlank()) {
+            _uiState.update {
+                it.copy(
+                    pendingAutoResendPrompt = null,
+                    modelUnreachableError = null
+                )
+            }
+            val currentSession = _uiState.value.activeSession
+            if (currentSession != null) {
+                synchronized(currentSession.messages) {
+                    if (currentSession.messages.isNotEmpty() && currentSession.messages.last().isUser) {
+                        currentSession.messages.removeAt(currentSession.messages.size - 1)
+                    }
+                }
+            }
+            sendMessage(promptToResend, onSessionUpdated)
         }
     }
 

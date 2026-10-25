@@ -24,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,7 +38,9 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.sp
+import com.example.jarvis.R
 import com.example.jarvis.ChatMessage
 
 val CopyIcon = ImageVector.Builder(
@@ -645,6 +648,52 @@ fun ThoughtProcessBubble(thought: String) {
 
 @Composable
 fun ChatEmptyState() {
+    val infiniteTransition = rememberInfiniteTransition(label = "JarvisHudAnimation")
+
+    // 1. Äußerer Ring: Langsam im Uhrzeigersinn (15 Sekunden)
+    val rotationOuter by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 15000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "OuterRotation"
+    )
+
+    // 2. Mittlerer Ring: Schneller gegen den Uhrzeigersinn (9 Sekunden)
+    val rotationMiddle by infiniteTransition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "MiddleRotation"
+    )
+
+    // 3. Haupt-Puls für die Ringe (jetzt mit noch mehr Dynamik)
+    val scalePulse by infiniteTransition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "HudPulse"
+    )
+
+    // 4. Versetzter Puls für den Hintergrund/Kern
+    val bgPulse by infiniteTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "BgPulse"
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -652,27 +701,55 @@ fun ChatEmptyState() {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // Box ohne Hintergrund-Kreis, dient nur noch als Layout-Container für die Ebenen
         Box(
-            modifier = Modifier
-                .size(100.dp)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), CircleShape),
+            modifier = Modifier.size(160.dp), // Größerer Container für ein großes Icon
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = "J",
-                style = MaterialTheme.typography.displayMedium,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.primary
+            // Ebene 1: Hintergrund & fester Kern (jetzt in groß: 160.dp)
+            Icon(
+                painter = painterResource(id = R.drawable.ic_jarvis_bg),
+                contentDescription = null,
+                tint = Color.Unspecified,
+                modifier = Modifier
+                    .size(130.dp)
+                    .scale(bgPulse)
+            )
+
+            // Ebene 2: Mittlerer Ring (dreht sich linksherum)
+            Icon(
+                painter = painterResource(id = R.drawable.ic_jarvis_middle),
+                contentDescription = null,
+                tint = Color.Unspecified,
+                modifier = Modifier
+                    .size(130.dp)
+                    .scale(scalePulse)
+                    .rotate(rotationMiddle)
+            )
+
+            // Ebene 3: Äußerer Ring (dreht sich rechtsherum)
+            Icon(
+                painter = painterResource(id = R.drawable.ic_jarvis_outer),
+                contentDescription = "J.A.R.V.I.S. Interface",
+                tint = Color.Unspecified,
+                modifier = Modifier
+                    .size(130.dp)
+                    .scale(scalePulse)
+                    .rotate(rotationOuter)
             )
         }
-        Spacer(modifier = Modifier.height(24.dp))
+
+        Spacer(modifier = Modifier.height(32.dp)) // Etwas mehr Abstand zum Text, da das Icon jetzt größer ist
+
         Text(
             text = "JARVIS",
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.primary
         )
+
         Spacer(modifier = Modifier.height(8.dp))
+
         Text(
             text = "Wie kann ich dir heute helfen?",
             style = MaterialTheme.typography.bodyLarge,

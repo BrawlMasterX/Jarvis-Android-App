@@ -318,7 +318,7 @@ fun ModelLibraryScreen(
                 }
 
                 // Model Items
-                items(availableModels, key = { it.id }) { modelInfo ->
+                items(availableModels.filter { !it.isSimulation }, key = { it.id }) { modelInfo ->
                     val isSelected = currentModel.id == modelInfo.id
                     ElevatedCard(
                         colors = CardDefaults.elevatedCardColors(

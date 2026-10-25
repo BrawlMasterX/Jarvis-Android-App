@@ -2,6 +2,9 @@ package com.example.jarvis.domain.usecase
 
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import androidx.annotation.RequiresApi
 import com.example.jarvis.AppState
 import com.example.jarvis.ChatMessage
@@ -97,24 +100,35 @@ class SendMessageUseCase @Inject constructor(
         var aiMsg = ChatMessage(text = "", isUser = false, senderName = "KI ($activeModelName)")
         var rawAccumulated = ""
 
-        // --- CONNECTION TEST FOR OLLAMA ---
+        // --- CONNECTION TEST FOR OLLAMA / ENGINE ---
+        val errorMsg = "Das ausgewählte Modell ($activeModelName) ist nicht erreichbar. Bitte wähle ein anderes Modell aus."
         try {
             val connectionResult = modelManager.testCurrentEngine()
             if (connectionResult.isFailure) {
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(context, errorMsg, Toast.LENGTH_LONG).show()
+                }
                 onUiStateUpdate(initialUiState.copy(
                     activeSession = currentSession,
                     chatHistory = safeGetMessages(),
                     isLoading = false,
-                    showModelSelectionSheet = true
+                    showModelSelectionSheet = true,
+                    modelUnreachableError = errorMsg,
+                    pendingAutoResendPrompt = text
                 ))
                 return 
             }
         } catch (e: Exception) {
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, errorMsg, Toast.LENGTH_LONG).show()
+            }
             onUiStateUpdate(initialUiState.copy(
                 activeSession = currentSession,
                 chatHistory = safeGetMessages(),
                 isLoading = false,
-                showModelSelectionSheet = true
+                showModelSelectionSheet = true,
+                modelUnreachableError = errorMsg,
+                pendingAutoResendPrompt = text
             ))
             return
         }
@@ -205,6 +219,31 @@ class SendMessageUseCase @Inject constructor(
             if (timing == "after" && isFirstMessage) {
                 launchTitleGeneration()
             }
+
+            if (aiMsg.text.isBlank() && aiMsg.thought.isNullOrBlank()) {
+                val modelUnreachableError = "Das ausgewählte Modell ($activeModelName) ist nicht erreichbar. Bitte wähle ein anderes Modell aus."
+                synchronized(currentSession.messages) {
+                    currentSession.messages.removeIf { it.id == aiMsg.id }
+                }
+                currentSession.lastUpdated = System.currentTimeMillis()
+                if (sessionManager.getSession(currentSession.id) != null) {
+                    sessionManager.updateSession(currentSession)
+                    onSessionUpdated()
+                }
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(context, modelUnreachableError, Toast.LENGTH_LONG).show()
+                }
+                onUiStateUpdate(initialUiState.copy(
+                    activeSession = currentSession,
+                    chatHistory = safeGetMessages(),
+                    isLoading = false,
+                    showModelSelectionSheet = true,
+                    modelUnreachableError = modelUnreachableError,
+                    pendingAutoResendPrompt = text
+                ))
+                return
+            }
+
             val errorText = if (aiMsg.text.isNotBlank()) aiMsg.text + "\n[Fehler: ${e.message}]" else "Fehler: ${e.message}"
             aiMsg = aiMsg.copy(text = errorText)
             synchronized(currentSession.messages) {
