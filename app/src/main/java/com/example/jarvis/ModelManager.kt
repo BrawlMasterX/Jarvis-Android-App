@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.widget.Toast
+import com.example.jarvis.engine.ChainChatEngine
 import com.example.jarvis.engine.ChatEngine
 import com.example.jarvis.engine.ChatStreamEvent
 import com.example.jarvis.engine.LlamaCppChatEngine
@@ -31,7 +32,6 @@ class ModelManager(private val context: Context) {
     private var localModelPath: String? = null
     private var chatEngine: ChatEngine = SimulatedChatEngine()
     
-    // UI State tracking
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
@@ -60,12 +60,17 @@ class ModelManager(private val context: Context) {
         val supportsFileUploads = prefs.getBoolean("meta_files_$key", false)
         val supportsVision = prefs.getBoolean("meta_vision_$key", false)
 
+        val titleTiming = prefs.getString("meta_title_timing_$key", "after") ?: "after"
+        val titleModelPath = prefs.getString("meta_title_model_$key", "__self__")
+
         return base.copy(
             customName = customName,
             description = description,
             supportsThinking = supportsThinking,
             supportsFileUploads = supportsFileUploads,
-            supportsVision = supportsVision
+            supportsVision = supportsVision,
+            titleTiming = titleTiming,
+            titleModelPath = titleModelPath
         )
     }
 
@@ -91,6 +96,7 @@ class ModelManager(private val context: Context) {
             is ModelInfo.Local -> LlamaCppChatEngine(modelInfo.path)
             is ModelInfo.Ollama -> OllamaChatEngine(rawUrl = modelInfo.url, modelName = modelInfo.modelName, apiKey = null)
             is ModelInfo.JarvisPc -> OllamaChatEngine(rawUrl = modelInfo.url, modelName = null, apiKey = null)
+            is ModelInfo.Chain -> ChainChatEngine(modelInfo.modelPaths) { path: String -> getModelInfoForPath(path) }
             is ModelInfo.Simulation -> SimulatedChatEngine()
         }
     }
@@ -103,7 +109,10 @@ class ModelManager(private val context: Context) {
         supportsFileUploads: Boolean,
         supportsVision: Boolean,
         remoteUrl: String? = null,
-        remoteModelName: String? = null
+        remoteModelName: String? = null,
+        titleTiming: String? = null,
+        titleModelPath: String? = null,
+        chainPaths: List<String>? = null
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val key = path.hashCode().toString()
@@ -116,7 +125,9 @@ class ModelManager(private val context: Context) {
                     description = description?.ifBlank { null },
                     supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision
+                    supportsVision = supportsVision,
+                    titleTiming = titleTiming ?: modelInfo.titleTiming,
+                    titleModelPath = titleModelPath ?: modelInfo.titleModelPath
                 )
                 is ModelInfo.Ollama -> modelInfo.copy(
                     customName = customName?.ifBlank { null },
@@ -125,7 +136,9 @@ class ModelManager(private val context: Context) {
                     description = description?.ifBlank { null },
                     supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision
+                    supportsVision = supportsVision,
+                    titleTiming = titleTiming ?: modelInfo.titleTiming,
+                    titleModelPath = titleModelPath ?: modelInfo.titleModelPath
                 )
                 is ModelInfo.JarvisPc -> modelInfo.copy(
                     customName = customName?.ifBlank { null },
@@ -133,8 +146,28 @@ class ModelManager(private val context: Context) {
                     description = description?.ifBlank { null },
                     supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision
+                    supportsVision = supportsVision,
+                    titleTiming = titleTiming ?: modelInfo.titleTiming,
+                    titleModelPath = titleModelPath ?: modelInfo.titleModelPath
                 )
+                is ModelInfo.Chain -> {
+                    val newPaths = chainPaths ?: modelInfo.modelPaths
+                    val firstModelInfo = if (newPaths.isNotEmpty()) getModelInfoForPath(newPaths.first()) else null
+                    val tThinking = firstModelInfo?.supportsThinking ?: modelInfo.supportsThinking
+                    val tFiles = firstModelInfo?.supportsFileUploads ?: modelInfo.supportsFileUploads
+                    val tVision = firstModelInfo?.supportsVision ?: modelInfo.supportsVision
+
+                    modelInfo.copy(
+                        customName = customName?.ifBlank { null },
+                        description = description?.ifBlank { null },
+                        modelPaths = newPaths,
+                        supportsThinking = tThinking,
+                        supportsFileUploads = tFiles,
+                        supportsVision = tVision,
+                        titleTiming = titleTiming ?: modelInfo.titleTiming,
+                        titleModelPath = titleModelPath ?: modelInfo.titleModelPath
+                    )
+                }
                 is ModelInfo.Simulation -> modelInfo
             }
             updated.saveToPrefs(prefs, key)
@@ -225,6 +258,74 @@ class ModelManager(private val context: Context) {
     }
 
     /**
+     * Speichert ein Modell-Ketten-Modell (Fallback-Kette).
+     */
+    suspend fun saveChainModel(
+        modelPaths: List<String>,
+        customName: String? = null,
+        description: String? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        _isLoading.value = true
+        try {
+            if (modelPaths.isEmpty()) {
+                _isLoading.value = false
+                return@withContext false
+            }
+
+            val firstModelPath = modelPaths.firstOrNull()
+            val firstModelInfo = if (firstModelPath != null) getModelInfoForPath(firstModelPath) else null
+
+            val supportsThinking = firstModelInfo?.supportsThinking ?: false
+            val supportsFileUploads = firstModelInfo?.supportsFileUploads ?: false
+            val supportsVision = firstModelInfo?.supportsVision ?: false
+
+            val titleTiming = firstModelInfo?.titleTiming ?: "after"
+            val titleModelPath = firstModelInfo?.titleModelPath ?: "__self__"
+
+            val chainId = "chain_${System.currentTimeMillis()}"
+            val key = chainId.hashCode().toString()
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+            val name = if (!customName.isNullOrBlank()) customName else "Modell-Kette (${modelPaths.size})"
+
+            val modelInfo = ModelInfo.Chain(
+                id = chainId,
+                name = name,
+                customName = customName,
+                modelPaths = modelPaths,
+                description = description,
+                supportsThinking = supportsThinking,
+                supportsFileUploads = supportsFileUploads,
+                supportsVision = supportsVision,
+                titleTiming = titleTiming,
+                titleModelPath = titleModelPath
+            )
+
+            modelInfo.saveToPrefs(prefs, key)
+
+            val allModels = prefs.getStringSet(KEY_ALL_MODELS, emptySet())?.toMutableSet() ?: mutableSetOf()
+            allModels.add(chainId)
+            prefs.edit()
+                .putStringSet(KEY_ALL_MODELS, allModels)
+                .putString(KEY_LAST_MODEL_PATH, chainId)
+                .apply()
+
+            localModelPath = chainId
+            chatEngine = createEngineForModel(modelInfo)
+            _currentModel.value = modelInfo
+            refreshAvailableModels()
+            resetInactivityTimer()
+            Log.d(TAG, "Chain model saved and switched: $chainId")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save chain model", e)
+            false
+        } finally {
+            _isLoading.value = false
+        }
+    }
+
+    /**
      * Speichert ein neues lokales GGUF-Modell.
      */
     suspend fun saveModelUri(
@@ -240,7 +341,6 @@ class ModelManager(private val context: Context) {
         try {
             val fileName = getFileName(uri)
             
-            // Duplikat-Check anhand des Namens
             val existingModels = getSavedModelPaths()
             if (existingModels.any { File(it).name.equals(fileName, ignoreCase = true) }) {
                 Log.w(TAG, "Duplicate model attempted: $fileName")
@@ -254,7 +354,6 @@ class ModelManager(private val context: Context) {
                 val newPath = localFile.absolutePath
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 
-                // 1. Update Metadaten falls angegeben
                 updateModelMetadata(
                     path = newPath,
                     customName = customName,
@@ -264,17 +363,14 @@ class ModelManager(private val context: Context) {
                     supportsVision = supportsVision
                 )
 
-                // 2. Update die Liste aller Modelle
                 val allModels = prefs.getStringSet(KEY_ALL_MODELS, emptySet())?.toMutableSet() ?: mutableSetOf()
                 allModels.add(newPath)
                 
-                // 3. Setze dieses Modell als das zuletzt genutzte
                 prefs.edit()
                     .putString(KEY_LAST_MODEL_PATH, newPath)
                     .putStringSet(KEY_ALL_MODELS, allModels)
                     .apply()
                 
-                // 4. Engine wechseln (schon im IO Context)
                 localModelPath = newPath
                 chatEngine = LlamaCppChatEngine(newPath)
                 
@@ -306,7 +402,6 @@ class ModelManager(private val context: Context) {
         val allModels = prefs.getStringSet(KEY_ALL_MODELS, emptySet())?.toMutableSet() ?: mutableSetOf()
         
         if (allModels.remove(path)) {
-            // Metadaten löschen
             val key = path.hashCode().toString()
             prefs.edit()
                 .remove("meta_is_remote_$key")
@@ -319,9 +414,10 @@ class ModelManager(private val context: Context) {
                 .remove("meta_thinking_$key")
                 .remove("meta_files_$key")
                 .remove("meta_vision_$key")
+                .remove("meta_title_timing_$key")
+                .remove("meta_title_model_$key")
                 .apply()
 
-            // Datei vom Speicher löschen, falls lokal
             val file = File(path)
             if (file.exists()) {
                 val deleted = file.delete()
@@ -362,28 +458,6 @@ class ModelManager(private val context: Context) {
 
                 resetInactivityTimer()
                 Log.d(TAG, "Switched to model: ${modelInfo.displayName} (Remote: ${modelInfo.isRemote})")
-
-                if (modelInfo.isRemote) {
-                    val engine = chatEngine
-                    if (engine is OllamaChatEngine) {
-                        val testRes = engine.testConnection()
-                        Handler(Looper.getMainLooper()).post {
-                            if (testRes.isSuccess) {
-                                Toast.makeText(
-                                    context,
-                                    "Remote-Modell '${modelInfo.displayName}' ist verfügbar.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            } else {
-                                Toast.makeText(
-                                    context,
-                                    "Remote-Modell '${modelInfo.displayName}' ist nicht verfügbar (Server nicht erreichbar).",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    }
-                }
             } else {
                 Log.e(TAG, "Model info not found: $path")
                 switchToSimulation()
@@ -420,7 +494,7 @@ class ModelManager(private val context: Context) {
     private fun resetInactivityTimer() {
         inactivityJob?.cancel()
         inactivityJob = managerScope.launch {
-            delay(5 * 60 * 1000) // 5 minutes
+            delay(5 * 60 * 1000)
             unloadModel()
         }
     }
@@ -520,7 +594,7 @@ class ModelManager(private val context: Context) {
 
     suspend fun generateWithModel(modelPath: String?, messages: List<ChatMessage>): String = withContext(Dispatchers.IO) {
         resetInactivityTimer()
-        val targetPath = if (modelPath.isNullOrBlank()) "__current__" else modelPath
+        val targetPath = if (modelPath.isNullOrBlank() || modelPath == "__self__" || modelPath == "__current__") "__current__" else modelPath
         when (targetPath) {
             "__simulation__" -> {
                 SimulatedChatEngine().generateResponse(messages)
@@ -550,6 +624,8 @@ class ModelManager(private val context: Context) {
             }
         }
     }
+
+    fun getCurrentEngine(): ChatEngine = chatEngine
 
     fun validateModelFile(uri: Uri): Boolean {
         return try {

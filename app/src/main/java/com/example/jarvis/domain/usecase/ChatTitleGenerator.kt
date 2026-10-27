@@ -5,11 +5,15 @@ import com.example.jarvis.ModelManager
 import org.json.JSONObject
 import javax.inject.Inject
 
+/**
+ * UseCase zur automatischen Generierung prägnanter Titel für Chat-Sitzungen.
+ * Unterstützt modellspezifische Auslagerung an ein bestimmtes Ziel-Modell.
+ */
 class ChatTitleGenerator @Inject constructor(
     private val modelManager: ModelManager
 ) {
-    suspend fun generate(userQuestion: String): String {
-        val modelPath = modelManager.getTitleModelPath()
+    suspend fun generate(userQuestion: String, overrideModelPath: String? = null): String {
+        val modelPath = if (!overrideModelPath.isNullOrBlank()) overrideModelPath else modelManager.getTitleModelPath()
 
         if (modelPath.isNullOrBlank() || modelPath == "__simple__") {
             return fallbackTitle(userQuestion)

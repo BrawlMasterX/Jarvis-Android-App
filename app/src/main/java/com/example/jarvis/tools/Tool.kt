@@ -1,0 +1,25 @@
+package com.example.jarvis.tools
+
+import org.json.JSONObject
+
+/**
+ * Kontext-Informationen für die Tool-Ausführung.
+ */
+data class ToolContext(
+    val sessionId: String? = null,
+    val modelName: String? = null,
+    val onTitleUpdated: ((String) -> Unit)? = null,
+    val onStateChanged: ((String, String) -> Unit)? = null
+)
+
+/**
+ * Schnittstelle für ein ausführenbares Tool.
+ * Jedes Tool kapselt seinen eigenen Tag, seine Beschreibung, Parameter-Schema und Ausführungslogik.
+ */
+interface Tool {
+    val tag: String
+    val description: String
+    val parameters: Map<String, Any>
+
+    suspend fun execute(args: JSONObject, context: ToolContext): String
+}

@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,7 +24,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -48,7 +48,6 @@ class ModelLibraryActivity : ComponentActivity() {
     @Inject
     lateinit var modelManager: ModelManager
 
-    // Pending import configuration
     private var pendingImportName: String? = null
     private var pendingImportDesc: String? = null
     private var pendingImportThinking: Boolean = false
@@ -107,16 +106,11 @@ class ModelLibraryActivity : ComponentActivity() {
             val availableModels by modelManager.availableModels.collectAsState()
             val currentModel by modelManager.currentModel.collectAsState()
 
-            var titleModelPath by remember { mutableStateOf(modelManager.getTitleModelPath()) }
-            var titleTiming by remember { mutableStateOf(modelManager.getTitleGenerationTiming()) }
-
             JarvisTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
                     ModelLibraryScreen(
                         availableModels = availableModels,
                         currentModel = currentModel,
-                        titleModelPath = titleModelPath,
-                        titleTiming = titleTiming,
                         onRequestFileSelection = { name, desc, thinking, files, vision ->
                             pendingImportName = name
                             pendingImportDesc = desc
@@ -156,8 +150,8 @@ class ModelLibraryActivity : ComponentActivity() {
                             modelManager.removeModel(modelInfo.id)
                             Toast.makeText(this@ModelLibraryActivity, "Gelöscht", Toast.LENGTH_SHORT).show()
                         },
-                        onUpdateModelMetadata = { path, name, desc, thinking, files, vision, remoteUrl, remoteModelName ->
-                            modelManager.updateModelMetadata(path, name, desc, thinking, files, vision, remoteUrl, remoteModelName)
+                        onUpdateModelMetadata = { path, name, desc, thinking, files, vision, remoteUrl, remoteModelName, titleTiming, titleModelPath, chainPaths ->
+                            modelManager.updateModelMetadata(path, name, desc, thinking, files, vision, remoteUrl, remoteModelName, titleTiming, titleModelPath, chainPaths)
                             Toast.makeText(this@ModelLibraryActivity, "Modell aktualisiert", Toast.LENGTH_SHORT).show()
                         },
                         onSelectModel = { modelInfo ->
@@ -172,19 +166,24 @@ class ModelLibraryActivity : ComponentActivity() {
                                 navigateToMainActivity()
                             }
                         },
-                        onTitleModelSelected = { path ->
-                            titleModelPath = path
-                            modelManager.setTitleModelPath(path)
-                            Toast.makeText(this@ModelLibraryActivity, "Titel-Modell aktualisiert", Toast.LENGTH_SHORT).show()
-                        },
-                        onTitleTimingChanged = { timing ->
-                            titleTiming = timing
-                            modelManager.setTitleGenerationTiming(timing)
+                        onSaveChainModel = { modelPaths, customName, desc ->
+                            lifecycleScope.launch {
+                                val success = modelManager.saveChainModel(
+                                    modelPaths = modelPaths,
+                                    customName = customName,
+                                    description = desc
+                                )
+                                if (success) {
+                                    Toast.makeText(this@ModelLibraryActivity, "Modell-Kette hinzugefügt!", Toast.LENGTH_SHORT).show()
+                                    navigateToMainActivity()
+                                } else {
+                                    Toast.makeText(this@ModelLibraryActivity, "Fehler beim Speichern der Kette!", Toast.LENGTH_LONG).show()
+                                }
+                            }
                         },
                         onBackClick = { finish() }
                     )
 
-                    // Import Progress Dialog
                     if (isImportingState.value) {
                         ImportProgressDialog(
                             fileName = importFileNameState.value,
@@ -210,21 +209,17 @@ class ModelLibraryActivity : ComponentActivity() {
 fun ModelLibraryScreen(
     availableModels: List<ModelInfo>,
     currentModel: ModelInfo,
-    titleModelPath: String?,
-    titleTiming: String,
     onRequestFileSelection: (String?, String?, Boolean, Boolean, Boolean) -> Unit,
     onSaveRemoteModel: (url: String, remoteModelName: String?, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, modelType: String) -> Unit,
+    onSaveChainModel: (List<String>, String?, String?) -> Unit,
     onDeleteModel: (ModelInfo) -> Unit,
-    onUpdateModelMetadata: (path: String, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, remoteUrl: String?, remoteModelName: String?) -> Unit,
+    onUpdateModelMetadata: (path: String, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, remoteUrl: String?, remoteModelName: String?, titleTiming: String?, titleModelPath: String?, chainPaths: List<String>?) -> Unit,
     onSelectModel: (ModelInfo) -> Unit,
-    onTitleModelSelected: (String?) -> Unit,
-    onTitleTimingChanged: (String) -> Unit,
     onBackClick: () -> Unit
 ) {
     var modelToDelete by remember { mutableStateOf<ModelInfo?>(null) }
     var modelToEdit by remember { mutableStateOf<ModelInfo?>(null) }
     var showAddModelSheet by remember { mutableStateOf(false) }
-    var showTitleGenerationBottomSheet by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -242,235 +237,196 @@ fun ModelLibraryScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
                     }
                 },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.primary
-                )
+                actions = {
+                    IconButton(onClick = { showAddModelSheet = true }) {
+                        Icon(Icons.Default.Add, contentDescription = "Modell hinzufügen")
+                    }
+                }
             )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddModelSheet = true },
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Modell hinzufügen")
-            }
         }
-    ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
+    ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(vertical = 16.dp)
             ) {
-                // Simulation Item
+                // Simulation Mode Card
                 item {
-                    val isSelected = currentModel.isSimulation
-                    ElevatedCard(
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
-                        ),
+                    val isSimActive = currentModel.isSimulation
+                    Card(
                         shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier.clickable { modelToEdit = null }
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectModel(ModelInfo.SIMULATION) },
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isSimActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                        ),
+                        border = if (isSimActive) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
+                                .padding(20.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Default.Star,
-                                contentDescription = null,
-                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(32.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                             Spacer(modifier = Modifier.width(16.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    "Simulation",
+                                    text = "Simulations-Modus (Prototyp)",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                 )
                                 Text(
-                                    "Prototyp-Modus ohne GGUF Modell",
-                                    style = MaterialTheme.typography.bodySmall
+                                    text = "Schneller Chat ohne lokales GGUF-Modell",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-
-                            // Auswählen-Button (Haken)
-                            IconButton(
-                                onClick = { onSelectModel(ModelInfo.SIMULATION) },
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isSelected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    )
-                            ) {
+                            if (isSimActive) {
                                 Icon(
                                     Icons.Default.Check,
-                                    contentDescription = "Simulation auswählen",
-                                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
                     }
                 }
 
-                // Model Items
-                items(availableModels.filter { !it.isSimulation }, key = { it.id }) { modelInfo ->
-                    val isSelected = currentModel.id == modelInfo.id
-                    ElevatedCard(
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant
-                        ),
+                item {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Gespeicherte Modelle (${availableModels.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+
+                if (availableModels.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 40.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Keine Modelle vorhanden.\nTippe auf '+' um Modelle hinzuzufügen.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                items(availableModels, key = { it.id }) { model ->
+                    val isActive = currentModel.id == model.id
+                    Card(
                         shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier.clickable { modelToEdit = modelInfo }
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectModel(model) },
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                        ),
+                        border = if (isActive) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp)
+                                .padding(20.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    Icons.Default.Info,
-                                    contentDescription = null,
-                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                                Spacer(modifier = Modifier.width(16.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = modelInfo.displayName,
-                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
+                                        text = model.displayName,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                     )
-                                    if (modelInfo.formattedSize.isNotBlank()) {
+                                    if (!model.description.isNullOrBlank()) {
                                         Text(
-                                            text = modelInfo.formattedSize,
+                                            text = model.description!!,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
 
-                                // Bearbeiten Button
-                                IconButton(onClick = { modelToEdit = modelInfo }) {
+                                IconButton(onClick = { modelToEdit = model }) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Bearbeiten", tint = MaterialTheme.colorScheme.primary)
+                                }
+
+                                if (isActive) {
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Icon(
-                                        Icons.Default.Edit,
-                                        contentDescription = "Bearbeiten",
+                                        Icons.Default.Check,
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
+                            }
 
-                                Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
 
-                                // Auswählen-Button (Haken)
-                                IconButton(
-                                    onClick = { onSelectModel(modelInfo) },
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isSelected) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.surfaceVariant
-                                        )
+                            // Uniform horizontal scrollable row for chips to prevent vertical card height discrepancies
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
                                 ) {
-                                    Icon(
-                                        Icons.Default.Check,
-                                        contentDescription = "Modell auswählen",
-                                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    Text(
+                                        text = model.formattedSize,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                 }
-                            }
 
-                            val desc = modelInfo.description
-                            if (!desc.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = desc,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            // Capability Badges
-                            if (modelInfo.supportsThinking || modelInfo.supportsFileUploads || modelInfo.supportsVision) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (modelInfo.supportsThinking) {
-                                        CapabilityChip(text = "🧠 Thinking")
-                                    }
-                                    if (modelInfo.supportsFileUploads) {
-                                        CapabilityChip(text = "📁 Uploads")
-                                    }
-                                    if (modelInfo.supportsVision) {
-                                        CapabilityChip(text = "👁️ Vision")
+                                if (model.supportsThinking) {
+                                    LibraryCapabilityChip(text = "🧠 Denkprozess")
+                                }
+                                if (model.supportsFileUploads) {
+                                    LibraryCapabilityChip(text = "📁 Uploads")
+                                }
+                                if (model.supportsVision) {
+                                    LibraryCapabilityChip(text = "👁️ Vision")
+                                }
+                                if (model is ModelInfo.Chain) {
+                                    model.modelPaths.forEach { p ->
+                                        val mInfo = availableModels.find { it.id == p }
+                                        if (mInfo != null) {
+                                            LibraryCapabilityChip(text = "🔗 ${mInfo.displayName}")
+                                        }
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-
-                // Chat-Titel Generierung Section at the bottom
-                item {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Chat-Titel Generierung",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
-                    )
-                }
-
-                item {
-                    val isSimple = titleModelPath.isNullOrBlank() || titleModelPath == "__simple__"
-                    val titleModelDisplayName = if (isSimple) {
-                        "Simpler Standard"
-                    } else {
-                        availableModels.find { it.id == titleModelPath }?.displayName ?: "Unbekanntes Modell"
-                    }
-
-                    ElevatedCard(
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier.clickable { showTitleGenerationBottomSheet = true },
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Default.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Titel-Modell: $titleModelDisplayName",
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
-                                )
-                                Text(
-                                    text = if (isSimple) "Modus: Simpler Standard (während Nachricht)" else "Zeitpunkt: ${if (titleTiming == "after") "Nach der ersten Nachricht" else "Während der ersten Nachricht"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            TextButton(onClick = { showTitleGenerationBottomSheet = true }) {
-                                Text("Ändern")
                             }
                         }
                     }
@@ -481,13 +437,14 @@ fun ModelLibraryScreen(
             if (modelToEdit != null) {
                 EditModelBottomSheet(
                     model = modelToEdit!!,
+                    availableModels = availableModels,
                     onDismiss = { modelToEdit = null },
                     onDeleteRequest = {
                         val toDelete = modelToEdit
                         modelToEdit = null
                         modelToDelete = toDelete
                     },
-                    onSave = { customName, desc, thinking, files, vision, remoteUrl, remoteModelName ->
+                    onSave = { customName, desc, thinking, files, vision, remoteUrl, remoteModelName, titleTiming, titleModelPath, chainPaths ->
                         onUpdateModelMetadata(
                             modelToEdit!!.id,
                             customName,
@@ -497,6 +454,9 @@ fun ModelLibraryScreen(
                             vision,
                             remoteUrl,
                             remoteModelName,
+                            titleTiming,
+                            titleModelPath,
+                            chainPaths
                         )
                         modelToEdit = null
                     }
@@ -506,6 +466,7 @@ fun ModelLibraryScreen(
             // Add Model Sheet
             if (showAddModelSheet) {
                 AddModelBottomSheet(
+                    savedModels = availableModels,
                     onDismiss = { showAddModelSheet = false },
                     onImportClick = { name, desc, thinking, files, vision ->
                         showAddModelSheet = false
@@ -514,22 +475,10 @@ fun ModelLibraryScreen(
                     onSaveRemoteClick = { url, remoteModelName, customName, desc, thinking, files, vision, modelType ->
                         showAddModelSheet = false
                         onSaveRemoteModel(url, remoteModelName, customName, desc, thinking, files, vision, modelType)
-                    }
-                )
-            }
-
-            // Title Generation Bottom Sheet
-            if (showTitleGenerationBottomSheet) {
-                TitleGenerationBottomSheet(
-                    savedModels = availableModels,
-                    currentSelectedPath = titleModelPath,
-                    currentTiming = titleTiming,
-                    onDismiss = { showTitleGenerationBottomSheet = false },
-                    onSelectModel = { path ->
-                        onTitleModelSelected(path)
                     },
-                    onSelectTiming = { timing ->
-                        onTitleTimingChanged(timing)
+                    onSaveChainClick = { modelPaths, customName, desc ->
+                        showAddModelSheet = false
+                        onSaveChainModel(modelPaths, customName, desc)
                     }
                 )
             }
@@ -559,163 +508,18 @@ fun ModelLibraryScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TitleGenerationBottomSheet(
-    savedModels: List<ModelInfo>,
-    currentSelectedPath: String?,
-    currentTiming: String,
-    onDismiss: () -> Unit,
-    onSelectModel: (String?) -> Unit,
-    onSelectTiming: (String) -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState()
-    var selectedPath by remember { mutableStateOf(currentSelectedPath) }
-    var timing by remember { mutableStateOf(currentTiming) }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        windowInsets = WindowInsets.ime
+fun LibraryCapabilityChip(text: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 12.dp)
-                .imePadding()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text(
-                text = "Chat-Titel Generierung",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-            Text(
-                text = "Wähle das Modell und den Zeitpunkt für die automatische Titelgenerierung",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "Modell für Titel",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            // Simple Standard option
-            val isSimple = selectedPath.isNullOrBlank() || selectedPath == "__simple__"
-            Surface(
-                onClick = {
-                    selectedPath = "__simple__"
-                    onSelectModel("__simple__")
-                },
-                shape = RoundedCornerShape(16.dp),
-                color = if (isSimple) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        "Simpler Standard",
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (isSimple) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        "Nutzt einfach die Nachricht als Titel (generiert während der Nachricht)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isSimple) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            // Saved models (excluding simulation)
-            savedModels.filter { !it.isSimulation }.forEach { model ->
-                val isSelected = selectedPath == model.id
-                Surface(
-                    onClick = {
-                        selectedPath = model.id
-                        onSelectModel(model.id)
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            model.displayName,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            model.formattedSize,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // Timing section (only shown if not simple)
-            if (!isSimple) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Zeitpunkt der Generierung",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                val timingOptions = listOf(
-                    "Nach der ersten Nachricht" to "after",
-                    "Während der ersten Nachricht" to "during"
-                )
-
-                timingOptions.forEach { (label, value) ->
-                    val isTimingSelected = timing == value
-                    Surface(
-                        onClick = {
-                            timing = value
-                            onSelectTiming(value)
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isTimingSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                label,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (isTimingSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isTimingSelected) {
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Button(
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Text("Fertig", fontWeight = FontWeight.Bold)
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -723,15 +527,34 @@ fun TitleGenerationBottomSheet(
 @Composable
 fun EditModelBottomSheet(
     model: ModelInfo,
+    availableModels: List<ModelInfo>,
     onDismiss: () -> Unit,
     onDeleteRequest: () -> Unit,
-    onSave: (customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, remoteUrl: String?, remoteModelName: String?) -> Unit
+    onSave: (
+        customName: String?,
+        description: String?,
+        thinking: Boolean,
+        files: Boolean,
+        vision: Boolean,
+        remoteUrl: String?,
+        remoteModelName: String?,
+        titleTiming: String,
+        titleModelPath: String,
+        chainPaths: List<String>?
+    ) -> Unit
 ) {
     var customNameInput by remember { mutableStateOf(model.customName ?: "") }
     var descriptionInput by remember { mutableStateOf(model.description ?: "") }
     var supportsThinking by remember { mutableStateOf(model.supportsThinking) }
     var supportsFileUploads by remember { mutableStateOf(model.supportsFileUploads) }
     var supportsVision by remember { mutableStateOf(model.supportsVision) }
+
+    var titleModelPathInput by remember { mutableStateOf(model.titleModelPath ?: "__self__") }
+    var titleTimingInput by remember { mutableStateOf(model.titleTiming) }
+
+    var chainPathsInput by remember { mutableStateOf(if (model is ModelInfo.Chain) model.modelPaths else emptyList()) }
+
+    val isChainModel = model is ModelInfo.Chain
 
     val initialUrl = when (model) {
         is ModelInfo.Ollama -> model.url
@@ -761,12 +584,13 @@ fun EditModelBottomSheet(
                 text = when (model) {
                     is ModelInfo.Ollama -> "Ollama Modell bearbeiten"
                     is ModelInfo.JarvisPc -> "Jarvis PC Modell bearbeiten"
+                    is ModelInfo.Chain -> "Modell-Kette bearbeiten"
                     else -> "Modell bearbeiten"
                 },
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
             Text(
-                text = "Passe Name, Einstellungen und Fähigkeiten an",
+                text = "Passe Name, Einstellungen und Kette an",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -821,40 +645,174 @@ fun EditModelBottomSheet(
                 shape = RoundedCornerShape(16.dp)
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
+            if (isChainModel) {
+                Spacer(modifier = Modifier.height(20.dp))
+                Text(
+                    text = "Modelle in der Kette (Reihenfolge):",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
 
-            Text(
-                text = "Fähigkeiten & Modus",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
-            )
+                availableModels.filter { !it.isSimulation && it.id != model.id }.forEach { m ->
+                    val isSelected = chainPathsInput.contains(m.id)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clickable {
+                                chainPathsInput = if (isSelected) {
+                                    chainPathsInput - m.id
+                                } else {
+                                    chainPathsInput + m.id
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = m.displayName,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isSelected) {
+                                val index = chainPathsInput.indexOf(m.id) + 1
+                                Badge { Text("$index") }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(20.dp))
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Fähigkeiten & Modus",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
 
-            SwitchRow(
-                title = "🧠 Denkprozess (<think>)",
-                subtitle = "Unterstützt Denkschritte / Reasoning (z. B. DeepSeek R1)",
-                checked = supportsThinking,
-                onCheckedChange = { supportsThinking = it }
-            )
+                Spacer(modifier = Modifier.height(8.dp))
 
-            Spacer(modifier = Modifier.height(8.dp))
+                SwitchRow(
+                    title = "🧠 Denkprozess (<think>)",
+                    subtitle = "Unterstützt Denkschritte / Reasoning (z. B. DeepSeek R1)",
+                    checked = supportsThinking,
+                    onCheckedChange = { supportsThinking = it }
+                )
 
-            SwitchRow(
-                title = "📁 Datei-Uploads",
-                subtitle = "Kann Textinhalte aus Dateien verarbeiten",
-                checked = supportsFileUploads,
-                onCheckedChange = { supportsFileUploads = it }
-            )
+                Spacer(modifier = Modifier.height(8.dp))
 
-            Spacer(modifier = Modifier.height(8.dp))
+                SwitchRow(
+                    title = "📁 Datei-Uploads",
+                    subtitle = "Kann Textinhalte aus Dateien verarbeiten",
+                    checked = supportsFileUploads,
+                    onCheckedChange = { supportsFileUploads = it }
+                )
 
-            SwitchRow(
-                title = "👁️ Vision / Bilderkennung",
-                subtitle = "Multimodale Bildverarbeitung",
-                checked = supportsVision,
-                onCheckedChange = { supportsVision = it }
-            )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                SwitchRow(
+                    title = "👁️ Vision / Bilderkennung",
+                    subtitle = "Multimodale Bildverarbeitung",
+                    checked = supportsVision,
+                    onCheckedChange = { supportsVision = it }
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Text(
+                    text = "🏷️ Titelgenerierung",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(text = "Ausführendes Titel-Modell:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(4.dp))
+
+                var dropdownExpanded by remember { mutableStateOf(false) }
+                val selectedModelDisplayName = when (titleModelPathInput) {
+                    "__self__" -> "Dieses Modell (${model.displayName})"
+                    "__simple__" -> "Simpler Standard (kein KI-Aufruf)"
+                    else -> availableModels.find { it.id == titleModelPathInput }?.displayName ?: "Dieses Modell (${model.displayName})"
+                }
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { dropdownExpanded = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(selectedModelDisplayName, maxLines = 1)
+                            Text("▼")
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = dropdownExpanded,
+                        onDismissRequest = { dropdownExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Dieses Modell (${model.displayName})") },
+                            onClick = {
+                                titleModelPathInput = "__self__"
+                                dropdownExpanded = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Simpler Standard (kein KI-Aufruf)") },
+                            onClick = {
+                                titleModelPathInput = "__simple__"
+                                dropdownExpanded = false
+                            }
+                        )
+                        HorizontalDivider()
+                        availableModels.forEach { availModel ->
+                            if (availModel.id != model.id) {
+                                DropdownMenuItem(
+                                    text = { Text(availModel.displayName) },
+                                    onClick = {
+                                        titleModelPathInput = availModel.id
+                                        dropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (titleModelPathInput != "__simple__") {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(text = "Zeitpunkt der Generierung:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = titleTimingInput == "during",
+                            onClick = { titleTimingInput = "during" },
+                            label = { Text("Während der Nachricht") },
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        FilterChip(
+                            selected = titleTimingInput == "after",
+                            onClick = { titleTimingInput = "after" },
+                            label = { Text("Nach der Nachricht") },
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -863,7 +821,6 @@ fun EditModelBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Löschen Button in der Bearbeitung
                 OutlinedButton(
                     onClick = onDeleteRequest,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -889,7 +846,10 @@ fun EditModelBottomSheet(
                                 supportsFileUploads,
                                 supportsVision,
                                 if (model.isRemote) remoteUrlInput.ifBlank { null } else null,
-                                if (model is ModelInfo.Ollama) remoteModelNameInput.ifBlank { null } else null
+                                if (model is ModelInfo.Ollama) remoteModelNameInput.ifBlank { null } else null,
+                                titleTimingInput,
+                                titleModelPathInput,
+                                if (isChainModel) chainPathsInput else null
                             )
                         },
                         shape = RoundedCornerShape(16.dp)
@@ -907,35 +867,26 @@ fun EditModelBottomSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddModelBottomSheet(
+    savedModels: List<ModelInfo>,
     onDismiss: () -> Unit,
     onImportClick: (name: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean) -> Unit,
-    onSaveRemoteClick: (url: String, remoteModelName: String?, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, modelType: String) -> Unit
+    onSaveRemoteClick: (url: String, remoteModelName: String?, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, modelType: String) -> Unit,
+    onSaveChainClick: (modelPaths: List<String>, customName: String?, description: String?) -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Lokal, 1 = Ollama, 2 = Jarvis PC
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Lokal, 1 = Ollama, 2 = Jarvis PC, 3 = Kette
 
-    // Common/Local fields
     var nameInput by remember { mutableStateOf("") }
     var descInput by remember { mutableStateOf("") }
     var supportsThinking by remember { mutableStateOf(false) }
     var supportsFileUploads by remember { mutableStateOf(false) }
     var supportsVision by remember { mutableStateOf(false) }
 
-    // Remote specific fields
     var urlInput by remember { mutableStateOf("") }
     var remoteModelInput by remember { mutableStateOf("") }
 
-    val coroutineScope = rememberCoroutineScope()
-    var isTestingConnection by remember { mutableStateOf(false) }
-    var testResultText by remember { mutableStateOf<String?>(null) }
-    var isTestSuccess by remember { mutableStateOf(false) }
-
-    LaunchedEffect(selectedTab) {
-        if (selectedTab == 1 && (urlInput.isBlank() || urlInput == "http://localhost:8000")) {
-            urlInput = "http://localhost:11434"
-        } else if (selectedTab == 2 && (urlInput.isBlank() || urlInput == "http://localhost:11434")) {
-            urlInput = "http://localhost:8000"
-        }
-    }
+    var chainPaths by remember { mutableStateOf(listOf<String>()) }
+    var chainNameInput by remember { mutableStateOf("") }
+    var chainDescInput by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -950,288 +901,225 @@ fun AddModelBottomSheet(
                 .verticalScroll(rememberScrollState())
         ) {
             Text(
-                text = "Neues Modell hinzufügen",
+                text = "Modell hinzufügen",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-            Text(
-                text = "Wähle zwischen lokalem GGUF-Modell, Ollama oder Jarvis PC",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Tab Selection (3 tabs)
             TabRow(selectedTabIndex = selectedTab) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("📁 Lokal", fontWeight = FontWeight.Bold) }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = {
-                        selectedTab = 1
-                        if (urlInput.isBlank() || urlInput == "http://localhost:8000") {
-                            urlInput = "http://localhost:11434"
-                        }
-                    },
-                    text = { Text("🌐 Ollama", fontWeight = FontWeight.Bold) }
-                )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = {
-                        selectedTab = 2
-                        if (urlInput.isBlank() || urlInput == "http://localhost:11434") {
-                            urlInput = "http://localhost:8000"
-                        }
-                    },
-                    text = { Text("🖥️ Jarvis PC", fontWeight = FontWeight.Bold) }
-                )
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Lokal") })
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Ollama") })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Jarvis PC") })
+                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Kette") })
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            if (selectedTab == 0) {
-                // Local GGUF File Form
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it },
-                    label = { Text("Anzeigename (optional)") },
-                    placeholder = { Text("Standard: Dateiname") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = descInput,
-                    onValueChange = { descInput = it },
-                    label = { Text("Beschreibung (optional)") },
-                    placeholder = { Text("z. B. Llama 3 8B Deutsch") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Text(
-                    text = "Fähigkeiten einstellen",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                SwitchRow(
-                    title = "🧠 Denkprozess (<think>)",
-                    subtitle = "Unterstützt Denkschritte / Reasoning",
-                    checked = supportsThinking,
-                    onCheckedChange = { supportsThinking = it }
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                SwitchRow(
-                    title = "📁 Datei-Uploads",
-                    subtitle = "Verarbeitet Dateien im Chat",
-                    checked = supportsFileUploads,
-                    onCheckedChange = { supportsFileUploads = it }
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                SwitchRow(
-                    title = "👁️ Vision",
-                    subtitle = "Verarbeitet Bild-Dateien",
-                    checked = supportsVision,
-                    onCheckedChange = { supportsVision = it }
-                )
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                Button(
-                    onClick = {
-                        onImportClick(
-                            nameInput.ifBlank { null },
-                            descInput.ifBlank { null },
-                            supportsThinking,
-                            supportsFileUploads,
-                            supportsVision
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Datei auswählen & Importieren", fontWeight = FontWeight.Bold)
-                }
-            } else {
-                // Remote Form (Ollama or Jarvis PC)
-                val typeLabel = if (selectedTab == 2) "Jarvis PC" else "Ollama"
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = {
-                        urlInput = it
-                        testResultText = null
-                    },
-                    label = { Text("Server Link / Gateway URL *") },
-                    placeholder = { Text(if (selectedTab == 2) "http://100.x.y.z:8000" else "http://100.x.y.z:11434") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                if (selectedTab == 1) {
+            when (selectedTab) {
+                0 -> {
                     OutlinedTextField(
-                        value = remoteModelInput,
-                        onValueChange = {
-                            remoteModelInput = it
-                            testResultText = null
-                        },
-                        label = { Text("Modellname auf Server (optional)") },
-                        placeholder = { Text("z. B. llama3, qwen2.5, mistral") },
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text("Anzeigename (optional)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp)
                     )
-
                     Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = descInput,
+                        onValueChange = { descInput = it },
+                        label = { Text("Beschreibung (optional)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(text = "Fähigkeiten", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SwitchRow(title = "🧠 Denkprozess (<think>)", subtitle = "Reasoning", checked = supportsThinking, onCheckedChange = { supportsThinking = it })
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SwitchRow(title = "📁 Datei-Uploads", subtitle = "Verarbeitet Dateien", checked = supportsFileUploads, onCheckedChange = { supportsFileUploads = it })
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SwitchRow(title = "👁️ Vision", subtitle = "Bilderkennung", checked = supportsVision, onCheckedChange = { supportsVision = it })
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Button(
+                        onClick = { onImportClick(nameInput.ifBlank { null }, descInput.ifBlank { null }, supportsThinking, supportsFileUploads, supportsVision) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("GGUF Datei auswählen & importieren", fontWeight = FontWeight.Bold)
+                    }
                 }
+                1, 2 -> {
+                    val isJarvisPc = selectedTab == 2
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        label = { Text(if (isJarvisPc) "Jarvis PC URL" else "Ollama URL (z.B. http://10.0.2.2:11434)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    if (!isJarvisPc) {
+                        OutlinedTextField(
+                            value = remoteModelInput,
+                            onValueChange = { remoteModelInput = it },
+                            label = { Text("Modellname (z.B. llama3)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text("Anzeigename (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = descInput,
+                        onValueChange = { descInput = it },
+                        label = { Text("Beschreibung (optional)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(text = "Fähigkeiten", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SwitchRow(title = "🧠 Denkprozess (<think>)", subtitle = "Reasoning", checked = supportsThinking, onCheckedChange = { supportsThinking = it })
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SwitchRow(title = "📁 Datei-Uploads", subtitle = "Verarbeitet Dateien", checked = supportsFileUploads, onCheckedChange = { supportsFileUploads = it })
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SwitchRow(title = "👁️ Vision", subtitle = "Bilderkennung", checked = supportsVision, onCheckedChange = { supportsVision = it })
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Button(
+                        onClick = {
+                            onSaveRemoteClick(
+                                urlInput,
+                                if (isJarvisPc) null else remoteModelInput.ifBlank { null },
+                                nameInput.ifBlank { null },
+                                descInput.ifBlank { null },
+                                supportsThinking,
+                                supportsFileUploads,
+                                supportsVision,
+                                if (isJarvisPc) "jarvisPC" else "ollama"
+                            )
+                        },
+                        enabled = urlInput.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (isJarvisPc) "Jarvis PC Modell speichern" else "Ollama Modell speichern", fontWeight = FontWeight.Bold)
+                    }
+                }
+                3 -> {
+                    OutlinedTextField(
+                        value = chainNameInput,
+                        onValueChange = { chainNameInput = it },
+                        label = { Text("Ketten-Name (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = chainDescInput,
+                        onValueChange = { chainDescInput = it },
+                        label = { Text("Beschreibung (optional)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(text = "Modell-Reihenfolge in der Kette (Fallback-Reihenfolge):", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it },
-                    label = { Text("Anzeigename (optional)") },
-                    placeholder = { Text(if (selectedTab == 2) "Jarvis PC Modell" else "Ollama Modell") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = descInput,
-                    onValueChange = { descInput = it },
-                    label = { Text("Beschreibung (optional)") },
-                    placeholder = { Text(if (selectedTab == 2) "Verbindung zu ki-docker auf PC" else "Ollama auf PC") },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Text(
-                    text = "Fähigkeiten einstellen",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                SwitchRow(
-                    title = "🧠 Denkprozess (<think>)",
-                    subtitle = "Unterstützt Denkschritte / Reasoning",
-                    checked = supportsThinking,
-                    onCheckedChange = { supportsThinking = it }
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                SwitchRow(
-                    title = "📁 Datei-Uploads",
-                    subtitle = "Verarbeitet Dateien im Chat",
-                    checked = supportsFileUploads,
-                    onCheckedChange = { supportsFileUploads = it }
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                SwitchRow(
-                    title = "👁️ Vision",
-                    subtitle = "Verarbeitet Bild-Dateien",
-                    checked = supportsVision,
-                    onCheckedChange = { supportsVision = it }
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Verbindung testen Button & Result
-                OutlinedButton(
-                    onClick = {
-                        if (urlInput.isNotBlank()) {
-                            isTestingConnection = true
-                            testResultText = null
-                            coroutineScope.launch {
-                                val engine = OllamaChatEngine(
-                                    rawUrl = urlInput,
-                                    modelName = if (selectedTab == 1) remoteModelInput.ifBlank { null } else null,
-                                    apiKey = null
+                    savedModels.forEach { m ->
+                        val isSelected = chainPaths.contains(m.id)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clickable {
+                                    chainPaths = if (isSelected) {
+                                        chainPaths - m.id
+                                    } else {
+                                        chainPaths + m.id
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = m.displayName,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    modifier = Modifier.weight(1f)
                                 )
-                                val res = engine.testConnection()
-                                isTestingConnection = false
-                                res.onSuccess {
-                                    isTestSuccess = true
-                                    testResultText = it
-                                }.onFailure { e ->
-                                    isTestSuccess = false
-                                    testResultText = "Fehler: ${e.message ?: "Server nicht erreichbar"}"
+                                if (isSelected) {
+                                    val index = chainPaths.indexOf(m.id) + 1
+                                    Badge { Text("$index") }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
-                    },
-                    enabled = urlInput.isNotBlank() && !isTestingConnection,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    if (isTestingConnection) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Verbindung wird getestet...")
-                    } else {
-                        Text("Verbindung testen")
                     }
-                }
 
-                if (testResultText != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = testResultText!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isTestSuccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                Spacer(modifier = Modifier.height(20.dp))
+                    val firstModelForTags = if (chainPaths.isNotEmpty()) savedModels.find { it.id == chainPaths.first() } else null
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            val tThinking = firstModelForTags?.supportsThinking ?: false
+                            val tFiles = firstModelForTags?.supportsFileUploads ?: false
+                            val tVision = firstModelForTags?.supportsVision ?: false
 
-                Button(
-                    onClick = {
-                        val mType = if (selectedTab == 2) "jarvisPC" else "ollama"
-                        onSaveRemoteClick(
-                            urlInput.trim(),
-                            if (selectedTab == 1) remoteModelInput.ifBlank { null } else null,
-                            nameInput.ifBlank { null },
-                            descInput.ifBlank { null },
-                            supportsThinking,
-                            supportsFileUploads,
-                            supportsVision,
-                            mType
-                        )
-                    },
-                    enabled = urlInput.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("$typeLabel Modell speichern", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (firstModelForTags != null) "Anfangsmodell: ${firstModelForTags.displayName}" else "Kein Anfangsmodell gewählt",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(text = "🧠 Denkprozess (<think>): ${if (tThinking) "Ja (Aktiv)" else "Nein"}", style = MaterialTheme.typography.bodySmall)
+                            Text(text = "📁 Datei-Uploads: ${if (tFiles) "Ja (Aktiv)" else "Nein"}", style = MaterialTheme.typography.bodySmall)
+                            Text(text = "👁️ Vision: ${if (tVision) "Ja (Aktiv)" else "Nein"}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    Button(
+                        onClick = {
+                            onSaveChainClick(
+                                chainPaths,
+                                chainNameInput.ifBlank { null },
+                                chainDescInput.ifBlank { null }
+                            )
+                        },
+                        enabled = chainPaths.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Modell-Kette speichern (${chainPaths.size} Modelle)", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
 
@@ -1245,11 +1133,12 @@ fun SwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (enabled) 0.5f else 0.2f),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1259,17 +1148,19 @@ fun SwitchRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.5f)
                 )
             }
             Switch(
                 checked = checked,
-                onCheckedChange = onCheckedChange
+                onCheckedChange = onCheckedChange,
+                enabled = enabled
             )
         }
     }
@@ -1285,29 +1176,22 @@ fun ImportProgressDialog(
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
+            tonalElevation = 8.dp
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier
+                    .padding(24.dp)
+                    .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(48.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    strokeWidth = 4.dp
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
                 Text(
-                    text = "Modell wird importiert...",
+                    text = "Lade Modell...",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 if (fileName.isNotBlank()) {
                     Spacer(modifier = Modifier.height(4.dp))
@@ -1359,15 +1243,12 @@ fun ModelLibraryScreenPreview() {
                 ModelInfo.Local(id = "2", name = "mistral-7b-v0.2", path = "/path/2", sizeBytes = 4100000000L, supportsFileUploads = true)
             ),
             currentModel = ModelInfo.SIMULATION,
-            titleModelPath = "__simple__",
-            titleTiming = "after",
             onRequestFileSelection = { _, _, _, _, _ -> },
             onSaveRemoteModel = { _, _, _, _, _, _, _, _ -> },
+            onSaveChainModel = { _, _, _ -> },
             onDeleteModel = {},
-            onUpdateModelMetadata = { _, _, _, _, _, _, _, _ -> },
+            onUpdateModelMetadata = { _, _, _, _, _, _, _, _, _, _, _ -> },
             onSelectModel = {},
-            onTitleModelSelected = {},
-            onTitleTimingChanged = {},
             onBackClick = {}
         )
     }
