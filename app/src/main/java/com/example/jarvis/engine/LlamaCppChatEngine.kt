@@ -107,7 +107,12 @@ class LlamaCppChatEngine(private val modelPath: String) : ChatEngine {
 
         resultList.addAll(recentMessages)
         return resultList.joinToString("\n") { msg ->
-            if (msg.isUser) "User: ${msg.text}" else "${msg.senderName}: ${msg.text}"
+            val prefix = when {
+                msg.isUser -> "User:"
+                msg.senderName == "System" || msg.senderName.startsWith("Tool") -> "System:"
+                else -> "Assistant:"
+            }
+            "$prefix ${msg.text}"
         }
     }
 

@@ -189,13 +189,15 @@ class SendMessageUseCase @Inject constructor(
         // 5. Streaming & Inline Tool Calling Schleife
         var aiMsg = ChatMessage(text = "", isUser = false, senderName = "KI ($activeModelName)")
         var iterationCount = 0
+        var previousTurnsText = ""
+        val executedTagMatches = mutableSetOf<String>()
 
         try {
             while (iterationCount < MAX_TOOL_ITERATIONS) {
                 iterationCount++
+                Log.d(TAG, "--- Starte ReAct-Iteration $iterationCount/$MAX_TOOL_ITERATIONS ---")
                 var accumulatedText = ""
                 var accumulatedThought = ""
-                val executedTagMatches = mutableSetOf<String>()
 
                 modelManager.chatStream(workingContextMessages).collect { event ->
                     if (event.chunk.isNotEmpty()) {
@@ -205,8 +207,14 @@ class SendMessageUseCase @Inject constructor(
                         accumulatedThought += event.thinking
                     }
 
+                    val fullDisplayText = if (previousTurnsText.isNotBlank()) {
+                        if (accumulatedText.isNotBlank()) "$previousTurnsText\n\n$accumulatedText" else previousTurnsText
+                    } else {
+                        accumulatedText
+                    }
+
                     aiMsg = aiMsg.copy(
-                        text = accumulatedText,
+                        text = fullDisplayText,
                         thought = accumulatedThought.ifBlank { null }
                     )
 
@@ -224,57 +232,79 @@ class SendMessageUseCase @Inject constructor(
                         chatHistory = safeGetMessages(),
                         isLoading = true
                     ))
-
-                    // Stream-Parsing für Inline-Tags
-                    val parsedCalls = ToolCallParser.parseAllToolCalls(accumulatedText)
-                    for (call in parsedCalls) {
-                        if (executedTagMatches.contains(call.fullMatchedText)) continue
-
-                        executedTagMatches.add(call.fullMatchedText)
-                        val registeredTool = ToolRegistry.getTool(call.tag)
-                        if (registeredTool != null && call.jsonArgs != null) {
-                            try {
-                                registeredTool.execute(call.jsonArgs, toolContext)
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Fehler beim Ausführen des State-Tags <${call.tag}>", e)
-                            }
-                        }
-
-                    }
                 }
+
+                Log.d(TAG, "Iteration $iterationCount beendet. Stream-Text:\n$accumulatedText")
 
                 // Am Ende des jeweiligen Streams Tool-Calls analysieren
                 val parsedCalls = ToolCallParser.parseAllToolCalls(accumulatedText)
-                val executableCalls = parsedCalls.filter {it.jsonArgs != null }
+                val executableCalls = parsedCalls.filter { it.jsonArgs != null }
+
+                Log.d(TAG, "Gefundene Tool-Calls in Iteration $iterationCount: ${executableCalls.map { it.tag }}")
 
                 if (executableCalls.isEmpty()) {
+                    Log.d(TAG, "Keine executable Tool-Calls in Iteration $iterationCount -> Beende Schleife")
                     break
                 }
 
-                var hasExecutedNewTool = false
-                for (call in executableCalls) {
-                    if (executedTagMatches.contains(call.fullMatchedText)) continue
+                var hasExecutedDataTool = false
 
+                for (call in executableCalls) {
+                    if (executedTagMatches.contains(call.fullMatchedText)) {
+                        Log.d(TAG, "Tool-Call <${call.tag}> '${call.fullMatchedText}' bereits ausgeführt -> überspringe")
+                        continue
+                    }
                     executedTagMatches.add(call.fullMatchedText)
+
                     val tool = ToolRegistry.getTool(call.tag)
                     if (tool != null && call.jsonArgs != null) {
-                        hasExecutedNewTool = true
-                        val result = try {
-                            tool.execute(call.jsonArgs, toolContext)
-                        } catch (e: Exception) {
-                            "Fehler beim Ausführen des Tools <${call.tag}>: ${e.message}"
+                        Log.d(TAG, "Führe Tool <${call.tag}> aus mit Args: ${call.jsonArgs}")
+
+                        if (call.tag == "set:title") {
+                            try {
+                                tool.execute(call.jsonArgs, toolContext)
+                                Log.d(TAG, "Action-Tool set:title erfolgreich ausgeführt")
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Fehler beim Ausführen von set:title", e)
+                            }
+                        } else {
+                            val result = try {
+                                tool.execute(call.jsonArgs, toolContext)
+                            } catch (e: Exception) {
+                                "Fehler beim Ausführen des Tools <${call.tag}>: ${e.message}"
+                            }
+
+                            Log.d(TAG, "Tool-Rückgabewert für <${call.tag}> (Länge ${result.length}):\n$result")
+
+                            workingContextMessages.add(
+                                ChatMessage(
+                                    text = accumulatedText,
+                                    isUser = false,
+                                    senderName = "KI"
+                                )
+                            )
+                            workingContextMessages.add(
+                                ChatMessage(
+                                    text = "[Tool-Ergebnis für <${call.tag}>]:\n$result\n\nSetze deine Antwort direkt und nahtlos mit diesem Ergebnis fort.",
+                                    isUser = false,
+                                    senderName = "System"
+                                )
+                            )
+
+                            if (accumulatedText.isNotBlank()) {
+                                previousTurnsText = if (previousTurnsText.isNotBlank()) "$previousTurnsText\n\n$accumulatedText" else accumulatedText
+                            }
+
+                            hasExecutedDataTool = true
+                            break
                         }
-
-                        workingContextMessages.add(ChatMessage(text = accumulatedText, isUser = false, senderName = "KI ($activeModelName)"))
-                        val resultMsg = ChatMessage(text = "[Tool-Ergebnis für <${call.tag}>]:\n$result", isUser = false, senderName = "Tool (${call.tag})")
-                        workingContextMessages.add(resultMsg)
-
-                        aiMsg = ChatMessage(text = "", isUser = false, senderName = "KI ($activeModelName)")
-                        break
+                    } else {
+                        Log.w(TAG, "Tool <${call.tag}> ist in ToolRegistry nicht registriert!")
                     }
                 }
 
-                if (!hasExecutedNewTool) {
+                if (!hasExecutedDataTool) {
+                    Log.d(TAG, "Keine neuen Daten-Tools in Iteration $iterationCount ausgeführt -> Beende Schleife")
                     break
                 }
             }

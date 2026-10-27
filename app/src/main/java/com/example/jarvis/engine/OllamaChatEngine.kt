@@ -52,7 +52,12 @@ class OllamaChatEngine(
         val jsonArray = JSONArray()
         for (msg in messages) {
             val msgObj = JSONObject()
-            msgObj.put("role", if (msg.isUser) "user" else "assistant")
+            val role = when {
+                msg.isUser -> "user"
+                msg.senderName == "System" || msg.senderName.startsWith("Tool") -> "system"
+                else -> "assistant"
+            }
+            msgObj.put("role", role)
             msgObj.put("content", msg.text)
             jsonArray.put(msgObj)
         }
