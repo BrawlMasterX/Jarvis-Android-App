@@ -9,14 +9,14 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 /**
- * Tool zum Durchsuchen des Internets (kostenlos via DuckDuckGo & Jsoup).
+ * Ultra-schnelles WebSearchTool: Nutzt ausschließlich DuckDuckGo-Snippets ohne Webseiten zu öffnen.
  */
 class WebSearchTool : Tool {
 
     private val TAG = "WebSearchTool"
 
     override val tag: String = "web:search"
-    override val description: String = "Durchsucht das Internet nach aktuellen Informationen und liefert relevante Suchergebnisse als Text."
+    override val description: String = "Durchsucht das Internet und liefert blitzschnell aktuelle Such snippets. Benutze es wenn du zu einem Thema keine Ahnung hast und vor allem für aktuelle Informationen."
     override val parameters: Map<String, Any> = mapOf(
         "query" to mapOf(
             "type" to "string",
@@ -35,11 +35,10 @@ class WebSearchTool : Tool {
             return err
         }
 
-        // Netzwerkarbeit auf den IO-Thread verlegen
         return withContext(Dispatchers.IO) {
             try {
-                val searchResult = searchAndScrape(query)
-                Log.d(TAG, "WebSearchTool Suchergebnis erfolgreich abgerufen (Länge ${searchResult.length}):\n$searchResult")
+                val searchResult = searchDuckDuckGo(query)
+                Log.d(TAG, "Suchergebnis erfolgreich abgerufen (Länge ${searchResult.length})")
                 searchResult
             } catch (e: Exception) {
                 val err = "Fehler bei der Websuche für '$query': ${e.message}"
@@ -52,26 +51,24 @@ class WebSearchTool : Tool {
     private data class SearchResultItem(
         val url: String,
         val title: String,
-        val snippet: String,
-        var content: String = ""
+        val snippet: String
     )
 
-    private fun searchAndScrape(query: String, maxPages: Int = 5): String {
+    private fun searchDuckDuckGo(query: String, maxResults: Int = 3): String {
         val searchUrl = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode(query, "UTF-8")}"
         Log.d(TAG, "Lade DuckDuckGo Suche: $searchUrl")
 
+        // Nur 1 einzelner Request – blitzschnell und absolut aktuell!
         val doc = Jsoup.connect(searchUrl)
             .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-            .timeout(8000)
+            .timeout(5000)
             .get()
 
         val resultsElements = doc.select(".result")
-        Log.d(TAG, "DuckDuckGo HTML geladen. Anzahl .result Elemente: ${resultsElements.size}")
-
         val items = mutableListOf<SearchResultItem>()
 
         for (element in resultsElements) {
-            if (items.size >= maxPages) break
+            if (items.size >= maxResults) break
             val titleEl = element.select("a.result__a").first()
             val snippetEl = element.select(".result__snippet").first()
 
@@ -83,47 +80,21 @@ class WebSearchTool : Tool {
 
                 if (cleanUrl.isNotBlank() && cleanUrl.startsWith("http")) {
                     items.add(SearchResultItem(url = cleanUrl, title = title, snippet = snippet))
-                    Log.d(TAG, "Treffer gefunden: '$title' -> $cleanUrl")
                 }
             }
         }
 
         if (items.isEmpty()) {
-            val msg = "Keine Suchergebnisse für '$query' gefunden."
-            Log.w(TAG, msg)
-            return msg
+            return "Keine aktuellen Suchergebnisse für '$query' gefunden."
         }
 
         val sb = StringBuilder()
-        sb.append("Suchergebnisse für '$query':\n\n")
+        sb.append("Aktuelle Suchergebnisse für '$query':\n\n")
 
         for ((index, item) in items.withIndex()) {
-            var extractedText = ""
-            try {
-                Log.d(TAG, "Scrape Seite (${index + 1}/${items.size}): ${item.url}")
-                val pageDoc = Jsoup.connect(item.url)
-                    .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                    .timeout(5000)
-                    .get()
-
-                pageDoc.select("script, style, nav, footer, header, aside, form, iframe").remove()
-                extractedText = pageDoc.select("p, h1, h2, h3, article").text().take(3000).trim()
-                Log.d(TAG, "Seite ${item.url} geparst, Länge: ${extractedText.length} Zeichen")
-            } catch (e: Exception) {
-                Log.w(TAG, "Konnte ${item.url} nicht scrapen (${e.message}), nutze Snippet Fallback")
-            }
-
-            val finalContent = if (extractedText.isNotBlank()) {
-                extractedText
-            } else if (item.snippet.isNotBlank()) {
-                item.snippet
-            } else {
-                "[Inhalt konnte nicht geladen werden]"
-            }
-
-            sb.append("=== ERGEBNIS ${index + 1}: ${item.title} ===\n")
-            sb.append("URL: ${item.url}\n")
-            sb.append("Inhalt: $finalContent\n\n")
+            sb.append("${index + 1}. **${item.title}**\n")
+            sb.append("   - URL: ${item.url}\n")
+            sb.append("   - Info: ${item.snippet}\n\n")
         }
 
         return sb.toString().trim()
