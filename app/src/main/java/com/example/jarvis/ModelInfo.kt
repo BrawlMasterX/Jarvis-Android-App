@@ -7,15 +7,6 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Strategien für die Titelgenerierung eines Modells.
- */
-enum class TitleStrategy {
-    BACKGROUND_CALL, // Titel über separaten Hintergrund-API-Call generieren
-    INLINE_TOOL,     // KI setzt Titel direkt über Inline-Tool-Tag <set:title>
-    SIMPLE           // Einfaches Kürzen des Texts (fallback)
-}
-
-/**
  * Basisklasse für alle KI-Modell-Typen im ModelManager (Vererbung via sealed class).
  * Jedes Modell kapselt eigene Eigenschaften, Persistenz (Speichern/Laden) und Erstellung.
  */
@@ -28,16 +19,6 @@ sealed class ModelInfo {
     abstract val supportsFileUploads: Boolean
     abstract val supportsVision: Boolean
     abstract val addedDate: Long
-
-    abstract val titleTiming: String // "during" (während der Antwort) oder "after" (nach der Antwort)
-    abstract val titleModelPath: String? // "__self__", "__simple__", oder Pfad/ID eines spezifischen Modells
-
-    val titleStrategy: TitleStrategy
-        get() = when {
-            titleModelPath == "__simple__" -> TitleStrategy.SIMPLE
-            titleTiming == "during" -> TitleStrategy.BACKGROUND_CALL
-            else -> TitleStrategy.INLINE_TOOL
-        }
 
     val displayName: String
         get() = if (!customName.isNullOrBlank()) customName!! else name
@@ -70,10 +51,6 @@ sealed class ModelInfo {
         editor.putBoolean("meta_vision_$key", supportsVision)
         editor.putLong("meta_added_date_$key", addedDate)
 
-        editor.putString("meta_title_timing_$key", titleTiming)
-        val tPath = titleModelPath
-        if (!tPath.isNullOrBlank()) editor.putString("meta_title_model_$key", tPath.trim()) else editor.remove("meta_title_model_$key")
-
         editor.apply()
     }
 
@@ -85,9 +62,7 @@ sealed class ModelInfo {
         override val supportsThinking: Boolean = true,
         override val supportsFileUploads: Boolean = true,
         override val supportsVision: Boolean = false,
-        override val addedDate: Long = 0L,
-        override val titleTiming: String = "during",
-        override val titleModelPath: String? = "__simple__"
+        override val addedDate: Long = 0L
     ) : ModelInfo() {
         override val formattedSize: String = "Prototyp"
         override val typeKey: String = "simulation"
@@ -104,9 +79,7 @@ sealed class ModelInfo {
         override val supportsThinking: Boolean = false,
         override val supportsFileUploads: Boolean = false,
         override val supportsVision: Boolean = false,
-        override val addedDate: Long = System.currentTimeMillis(),
-        override val titleTiming: String = "after",
-        override val titleModelPath: String? = "__self__"
+        override val addedDate: Long = System.currentTimeMillis()
     ) : ModelInfo() {
         override val formattedSize: String
             get() {
@@ -132,9 +105,7 @@ sealed class ModelInfo {
         override val supportsThinking: Boolean = false,
         override val supportsFileUploads: Boolean = false,
         override val supportsVision: Boolean = false,
-        override val addedDate: Long = System.currentTimeMillis(),
-        override val titleTiming: String = "during",
-        override val titleModelPath: String? = "__self__"
+        override val addedDate: Long = System.currentTimeMillis()
     ) : ModelInfo() {
         override val formattedSize: String = "Ollama"
         override val typeKey: String = "ollama"
@@ -159,9 +130,6 @@ sealed class ModelInfo {
                 val supportsVision = prefs.getBoolean("meta_vision_$key", false)
                 val addedDate = prefs.getLong("meta_added_date_$key", System.currentTimeMillis())
 
-                val titleTiming = prefs.getString("meta_title_timing_$key", "during") ?: "during"
-                val titleModelPath = prefs.getString("meta_title_model_$key", "__self__")
-
                 val name = if (!customName.isNullOrBlank()) customName else if (!modelName.isNullOrBlank()) modelName else url
 
                 return Ollama(
@@ -174,9 +142,7 @@ sealed class ModelInfo {
                     supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
                     supportsVision = supportsVision,
-                    addedDate = addedDate,
-                    titleTiming = titleTiming,
-                    titleModelPath = titleModelPath
+                    addedDate = addedDate
                 )
             }
         }
@@ -191,9 +157,7 @@ sealed class ModelInfo {
         override val supportsThinking: Boolean = false,
         override val supportsFileUploads: Boolean = false,
         override val supportsVision: Boolean = false,
-        override val addedDate: Long = System.currentTimeMillis(),
-        override val titleTiming: String = "during",
-        override val titleModelPath: String? = "__self__"
+        override val addedDate: Long = System.currentTimeMillis()
     ) : ModelInfo() {
         override val formattedSize: String = "Jarvis PC"
         override val typeKey: String = "jarvisPC"
@@ -216,9 +180,6 @@ sealed class ModelInfo {
                 val supportsVision = prefs.getBoolean("meta_vision_$key", false)
                 val addedDate = prefs.getLong("meta_added_date_$key", System.currentTimeMillis())
 
-                val titleTiming = prefs.getString("meta_title_timing_$key", "during") ?: "during"
-                val titleModelPath = prefs.getString("meta_title_model_$key", "__self__")
-
                 val name = if (!customName.isNullOrBlank()) customName else url
 
                 return JarvisPc(
@@ -230,9 +191,7 @@ sealed class ModelInfo {
                     supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
                     supportsVision = supportsVision,
-                    addedDate = addedDate,
-                    titleTiming = titleTiming,
-                    titleModelPath = titleModelPath
+                    addedDate = addedDate
                 )
             }
         }
@@ -247,9 +206,7 @@ sealed class ModelInfo {
         override val supportsThinking: Boolean = false,
         override val supportsFileUploads: Boolean = false,
         override val supportsVision: Boolean = false,
-        override val addedDate: Long = System.currentTimeMillis(),
-        override val titleTiming: String = "after",
-        override val titleModelPath: String? = "__self__"
+        override val addedDate: Long = System.currentTimeMillis()
     ) : ModelInfo() {
         override val formattedSize: String
             get() = "Kette (${modelPaths.size} Modelle)"
@@ -274,9 +231,6 @@ sealed class ModelInfo {
                 val supportsVision = prefs.getBoolean("meta_vision_$key", false)
                 val addedDate = prefs.getLong("meta_added_date_$key", System.currentTimeMillis())
 
-                val titleTiming = prefs.getString("meta_title_timing_$key", "after") ?: "after"
-                val titleModelPath = prefs.getString("meta_title_model_$key", "__self__")
-
                 val name = if (!customName.isNullOrBlank()) customName else "Modell-Kette (${modelPaths.size})"
 
                 return Chain(
@@ -288,9 +242,7 @@ sealed class ModelInfo {
                     supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
                     supportsVision = supportsVision,
-                    addedDate = addedDate,
-                    titleTiming = titleTiming,
-                    titleModelPath = titleModelPath
+                    addedDate = addedDate
                 )
             }
         }
@@ -329,17 +281,12 @@ sealed class ModelInfo {
                         val supportsFileUploads = prefs.getBoolean("meta_files_$key", false)
                         val supportsVision = prefs.getBoolean("meta_vision_$key", false)
 
-                        val titleTiming = prefs.getString("meta_title_timing_$key", "after") ?: "after"
-                        val titleModelPath = prefs.getString("meta_title_model_$key", "__self__")
-
                         base.copy(
                             customName = customName,
                             description = description,
                             supportsThinking = supportsThinking,
                             supportsFileUploads = supportsFileUploads,
-                            supportsVision = supportsVision,
-                            titleTiming = titleTiming,
-                            titleModelPath = titleModelPath
+                            supportsVision = supportsVision
                         )
                     } else {
                         null

@@ -11,11 +11,9 @@ import com.example.jarvis.AppState
 import com.example.jarvis.ChatMessage
 import com.example.jarvis.ChatSession
 import com.example.jarvis.ChatUiState
-import com.example.jarvis.ModelInfo
 import com.example.jarvis.ModelManager
 import com.example.jarvis.NotificationHelper
 import com.example.jarvis.SessionManager
-import com.example.jarvis.TitleStrategy
 import com.example.jarvis.tools.ToolCallParser
 import com.example.jarvis.tools.ToolContext
 import com.example.jarvis.tools.ToolPromptBuilder
@@ -32,7 +30,6 @@ import javax.inject.Inject
 class SendMessageUseCase @Inject constructor(
     private val modelManager: ModelManager,
     private val sessionManager: SessionManager,
-    private val titleGenerator: ChatTitleGenerator,
     @ApplicationContext private val context: Context
 ) {
 
@@ -72,57 +69,10 @@ class SendMessageUseCase @Inject constructor(
             isLoading = true
         ))
 
-        var isStreamingFinished = false
-
-        // 2. Modellspezifische Titelstrategie auswerten (inkl. Chain-Vererbung an das erfolgreich ausgeführte Modell)
-        val currentModel = modelManager.currentModel.value
-        val effectiveModel = if (currentModel is ModelInfo.Chain) {
-            (modelManager.getCurrentEngine() as? com.example.jarvis.engine.ChainChatEngine)?.lastSuccessfulModelInfo
-                ?: modelManager.getModelInfoForPath(currentModel.modelPaths.firstOrNull() ?: "")
-                ?: currentModel
-        } else {
-            currentModel
-        }
-
-        val titleStrategy = effectiveModel.titleStrategy
-        val titleTiming = effectiveModel.titleTiming
-        val titleModelPath = effectiveModel.titleModelPath
         val userMessageCount = safeGetMessages().count { it.isUser }
         val isFirstMessage = (currentSession.title == "Neuer Chat" || currentSession.title == "Chat") && userMessageCount == 1
 
-        val isSelfInline = (titleStrategy == TitleStrategy.INLINE_TOOL) && (titleModelPath.isNullOrBlank() || titleModelPath == "__self__")
-
-        fun launchBackgroundTitleGeneration() {
-            if (isFirstMessage && sessionManager.getSession(currentSession.id) != null) {
-                scope.launch {
-                    val overridePath = when (titleStrategy) {
-                        TitleStrategy.SIMPLE -> "__simple__"
-                        else -> if (titleModelPath.isNullOrBlank() || titleModelPath == "__self__") null else titleModelPath
-                    }
-                    val newTitle = titleGenerator.generate(text, overridePath)
-                    if (sessionManager.getSession(currentSession.id) != null) {
-                        currentSession.title = newTitle
-                        currentSession.lastUpdated = System.currentTimeMillis()
-                        sessionManager.updateSession(currentSession)
-                        onSessionUpdated()
-                        onUiStateUpdate(initialUiState.copy(
-                            activeSession = currentSession,
-                            chatHistory = safeGetMessages(),
-                            isLoading = if (isStreamingFinished) false else initialUiState.isLoading
-                        ))
-                    }
-                }
-            }
-        }
-
-        val shouldRunDuring = isFirstMessage && titleTiming == "during" && !isSelfInline
-        val shouldRunAfter = isFirstMessage && titleTiming == "after" && !isSelfInline
-
-        if (shouldRunDuring) {
-            launchBackgroundTitleGeneration()
-        }
-
-        // 3. Verbindungstest
+        // 2. Verbindungstest
         val activeModelName = modelManager.getLocalModelName() ?: "Simulations-KI"
         val errorMsg = "Das ausgewählte Modell ($activeModelName) ist nicht erreichbar. Bitte wähle ein anderes Modell aus."
         try {
@@ -156,9 +106,8 @@ class SendMessageUseCase @Inject constructor(
             return
         }
 
-        // 4. System-Prompt mit Tool-Dokumentation erstellen
-        val includeTitleInstruction = isSelfInline && isFirstMessage
-        val toolInstructions = ToolPromptBuilder.buildInstructions(includeTitleInstruction = includeTitleInstruction)
+        // 3. System-Prompt mit Tool-Dokumentation erstellen
+        val toolInstructions = ToolPromptBuilder.buildInstructions(includeTitleInstruction = isFirstMessage)
 
         val workingContextMessages = safeGetMessages().toMutableList()
         if (toolInstructions.isNotBlank()) {
@@ -186,7 +135,7 @@ class SendMessageUseCase @Inject constructor(
             }
         )
 
-        // 5. Streaming & Inline Tool Calling Schleife
+        // 4. Streaming & Inline Tool Calling Schleife
         var aiMsg = ChatMessage(text = "", isUser = false, senderName = "KI ($activeModelName)")
         var iterationCount = 0
         var previousTurnsText = ""
@@ -309,12 +258,6 @@ class SendMessageUseCase @Inject constructor(
                 }
             }
 
-            isStreamingFinished = true
-
-            if (shouldRunAfter) {
-                launchBackgroundTitleGeneration()
-            }
-
             // Stream beenden & Session speichern
             currentSession.lastUpdated = System.currentTimeMillis()
             sessionManager.updateSession(currentSession)
@@ -332,12 +275,6 @@ class SendMessageUseCase @Inject constructor(
             }
 
         } catch (e: kotlinx.coroutines.CancellationException) {
-            isStreamingFinished = true
-
-            if (shouldRunAfter) {
-                launchBackgroundTitleGeneration()
-            }
-
             if (aiMsg.text.isNotBlank() || !aiMsg.thought.isNullOrBlank()) {
                 synchronized(currentSession.messages) {
                     val index = currentSession.messages.indexOfFirst { it.id == aiMsg.id }
@@ -359,12 +296,6 @@ class SendMessageUseCase @Inject constructor(
             }
             throw e
         } catch (e: Exception) {
-            isStreamingFinished = true
-
-            if (shouldRunAfter) {
-                launchBackgroundTitleGeneration()
-            }
-
             if (aiMsg.text.isBlank() && aiMsg.thought.isNullOrBlank()) {
                 val modelUnreachableError = "Das ausgewählte Modell ($activeModelName) ist nicht erreichbar. Bitte wähle ein anderes Modell aus."
                 synchronized(currentSession.messages) {

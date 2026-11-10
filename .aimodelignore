@@ -1,0 +1,8 @@
+build/
+app/build/
+app/src/main/cpp
+.gradle/
+.idea/
+*.png
+*.jpg
+*.apk

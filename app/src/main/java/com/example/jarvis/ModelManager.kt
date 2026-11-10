@@ -26,9 +26,7 @@ class ModelManager(private val context: Context) {
     private val PREFS_NAME = "ai_model_prefs"
     private val KEY_LAST_MODEL_PATH = "last_used_model_path"
     private val KEY_ALL_MODELS = "all_model_paths"
-    private val KEY_TITLE_MODEL_PATH = "title_model_path"
-    private val KEY_TITLE_GENERATION_TIMING = "title_generation_timing"
-    
+
     private var localModelPath: String? = null
     private var chatEngine: ChatEngine = SimulatedChatEngine()
     
@@ -60,17 +58,12 @@ class ModelManager(private val context: Context) {
         val supportsFileUploads = prefs.getBoolean("meta_files_$key", false)
         val supportsVision = prefs.getBoolean("meta_vision_$key", false)
 
-        val titleTiming = prefs.getString("meta_title_timing_$key", "after") ?: "after"
-        val titleModelPath = prefs.getString("meta_title_model_$key", "__self__")
-
         return base.copy(
             customName = customName,
             description = description,
             supportsThinking = supportsThinking,
             supportsFileUploads = supportsFileUploads,
-            supportsVision = supportsVision,
-            titleTiming = titleTiming,
-            titleModelPath = titleModelPath
+            supportsVision = supportsVision
         )
     }
 
@@ -110,8 +103,6 @@ class ModelManager(private val context: Context) {
         supportsVision: Boolean,
         remoteUrl: String? = null,
         remoteModelName: String? = null,
-        titleTiming: String? = null,
-        titleModelPath: String? = null,
         chainPaths: List<String>? = null
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -125,9 +116,7 @@ class ModelManager(private val context: Context) {
                     description = description?.ifBlank { null },
                     supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision,
-                    titleTiming = titleTiming ?: modelInfo.titleTiming,
-                    titleModelPath = titleModelPath ?: modelInfo.titleModelPath
+                    supportsVision = supportsVision
                 )
                 is ModelInfo.Ollama -> modelInfo.copy(
                     customName = customName?.ifBlank { null },
@@ -136,9 +125,7 @@ class ModelManager(private val context: Context) {
                     description = description?.ifBlank { null },
                     supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision,
-                    titleTiming = titleTiming ?: modelInfo.titleTiming,
-                    titleModelPath = titleModelPath ?: modelInfo.titleModelPath
+                    supportsVision = supportsVision
                 )
                 is ModelInfo.JarvisPc -> modelInfo.copy(
                     customName = customName?.ifBlank { null },
@@ -146,9 +133,7 @@ class ModelManager(private val context: Context) {
                     description = description?.ifBlank { null },
                     supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision,
-                    titleTiming = titleTiming ?: modelInfo.titleTiming,
-                    titleModelPath = titleModelPath ?: modelInfo.titleModelPath
+                    supportsVision = supportsVision
                 )
                 is ModelInfo.Chain -> {
                     val newPaths = chainPaths ?: modelInfo.modelPaths
@@ -163,9 +148,7 @@ class ModelManager(private val context: Context) {
                         modelPaths = newPaths,
                         supportsThinking = tThinking,
                         supportsFileUploads = tFiles,
-                        supportsVision = tVision,
-                        titleTiming = titleTiming ?: modelInfo.titleTiming,
-                        titleModelPath = titleModelPath ?: modelInfo.titleModelPath
+                        supportsVision = tVision
                     )
                 }
                 is ModelInfo.Simulation -> modelInfo
@@ -279,9 +262,6 @@ class ModelManager(private val context: Context) {
             val supportsFileUploads = firstModelInfo?.supportsFileUploads ?: false
             val supportsVision = firstModelInfo?.supportsVision ?: false
 
-            val titleTiming = firstModelInfo?.titleTiming ?: "after"
-            val titleModelPath = firstModelInfo?.titleModelPath ?: "__self__"
-
             val chainId = "chain_${System.currentTimeMillis()}"
             val key = chainId.hashCode().toString()
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -296,9 +276,7 @@ class ModelManager(private val context: Context) {
                 description = description,
                 supportsThinking = supportsThinking,
                 supportsFileUploads = supportsFileUploads,
-                supportsVision = supportsVision,
-                titleTiming = titleTiming,
-                titleModelPath = titleModelPath
+                supportsVision = supportsVision
             )
 
             modelInfo.saveToPrefs(prefs, key)
@@ -414,8 +392,6 @@ class ModelManager(private val context: Context) {
                 .remove("meta_thinking_$key")
                 .remove("meta_files_$key")
                 .remove("meta_vision_$key")
-                .remove("meta_title_timing_$key")
-                .remove("meta_title_model_$key")
                 .apply()
 
             val file = File(path)
@@ -567,62 +543,9 @@ class ModelManager(private val context: Context) {
         }
     }
 
-    fun chatStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> {
+        fun chatStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> {
         resetInactivityTimer()
         return chatEngine.generateResponseStream(messages)
-    }
-
-    fun getTitleModelPath(): String? {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_TITLE_MODEL_PATH, "__simple__")
-    }
-
-    fun setTitleModelPath(path: String?) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_TITLE_MODEL_PATH, path ?: "__simple__").apply()
-    }
-
-    fun getTitleGenerationTiming(): String {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_TITLE_GENERATION_TIMING, "after") ?: "after"
-    }
-
-    fun setTitleGenerationTiming(timing: String) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_TITLE_GENERATION_TIMING, timing).apply()
-    }
-
-    suspend fun generateWithModel(modelPath: String?, messages: List<ChatMessage>): String = withContext(Dispatchers.IO) {
-        resetInactivityTimer()
-        val targetPath = if (modelPath.isNullOrBlank() || modelPath == "__self__" || modelPath == "__current__") "__current__" else modelPath
-        when (targetPath) {
-            "__simulation__" -> {
-                SimulatedChatEngine().generateResponse(messages)
-            }
-            "__current__" -> {
-                try {
-                    chatEngine.generateResponse(messages)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error during title generation with current engine", e)
-                    "Error: ${e.message}"
-                }
-            }
-            else -> {
-                try {
-                    val modelInfo = getModelInfoForPath(targetPath)
-                    if (modelInfo != null) {
-                        val engine = createEngineForModel(modelInfo)
-                        engine.generateResponse(messages)
-                    } else {
-                        Log.w(TAG, "Title model not found: $targetPath, falling back to current engine")
-                        chatEngine.generateResponse(messages)
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to generate title with model $targetPath", e)
-                    "Error: ${e.message}"
-                }
-            }
-        }
     }
 
     fun getCurrentEngine(): ChatEngine = chatEngine

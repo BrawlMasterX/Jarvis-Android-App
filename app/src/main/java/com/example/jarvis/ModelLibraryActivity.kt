@@ -150,8 +150,8 @@ class ModelLibraryActivity : ComponentActivity() {
                             modelManager.removeModel(modelInfo.id)
                             Toast.makeText(this@ModelLibraryActivity, "Gelöscht", Toast.LENGTH_SHORT).show()
                         },
-                        onUpdateModelMetadata = { path, name, desc, thinking, files, vision, remoteUrl, remoteModelName, titleTiming, titleModelPath, chainPaths ->
-                            modelManager.updateModelMetadata(path, name, desc, thinking, files, vision, remoteUrl, remoteModelName, titleTiming, titleModelPath, chainPaths)
+                        onUpdateModelMetadata = { path, name, desc, thinking, files, vision, remoteUrl, remoteModelName, chainPaths ->
+                            modelManager.updateModelMetadata(path, name, desc, thinking, files, vision, remoteUrl, remoteModelName, chainPaths)
                             Toast.makeText(this@ModelLibraryActivity, "Modell aktualisiert", Toast.LENGTH_SHORT).show()
                         },
                         onSelectModel = { modelInfo ->
@@ -213,7 +213,7 @@ fun ModelLibraryScreen(
     onSaveRemoteModel: (url: String, remoteModelName: String?, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, modelType: String) -> Unit,
     onSaveChainModel: (List<String>, String?, String?) -> Unit,
     onDeleteModel: (ModelInfo) -> Unit,
-    onUpdateModelMetadata: (path: String, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, remoteUrl: String?, remoteModelName: String?, titleTiming: String?, titleModelPath: String?, chainPaths: List<String>?) -> Unit,
+    onUpdateModelMetadata: (path: String, customName: String?, description: String?, thinking: Boolean, files: Boolean, vision: Boolean, remoteUrl: String?, remoteModelName: String?, chainPaths: List<String>?) -> Unit,
     onSelectModel: (ModelInfo) -> Unit,
     onBackClick: () -> Unit
 ) {
@@ -444,7 +444,7 @@ fun ModelLibraryScreen(
                         modelToEdit = null
                         modelToDelete = toDelete
                     },
-                    onSave = { customName, desc, thinking, files, vision, remoteUrl, remoteModelName, titleTiming, titleModelPath, chainPaths ->
+                    onSave = { customName, desc, thinking, files, vision, remoteUrl, remoteModelName, chainPaths ->
                         onUpdateModelMetadata(
                             modelToEdit!!.id,
                             customName,
@@ -454,8 +454,6 @@ fun ModelLibraryScreen(
                             vision,
                             remoteUrl,
                             remoteModelName,
-                            titleTiming,
-                            titleModelPath,
                             chainPaths
                         )
                         modelToEdit = null
@@ -538,8 +536,6 @@ fun EditModelBottomSheet(
         vision: Boolean,
         remoteUrl: String?,
         remoteModelName: String?,
-        titleTiming: String,
-        titleModelPath: String,
         chainPaths: List<String>?
     ) -> Unit
 ) {
@@ -548,9 +544,6 @@ fun EditModelBottomSheet(
     var supportsThinking by remember { mutableStateOf(model.supportsThinking) }
     var supportsFileUploads by remember { mutableStateOf(model.supportsFileUploads) }
     var supportsVision by remember { mutableStateOf(model.supportsVision) }
-
-    var titleModelPathInput by remember { mutableStateOf(model.titleModelPath ?: "__self__") }
-    var titleTimingInput by remember { mutableStateOf(model.titleTiming) }
 
     var chainPathsInput by remember { mutableStateOf(if (model is ModelInfo.Chain) model.modelPaths else emptyList()) }
 
@@ -722,95 +715,6 @@ fun EditModelBottomSheet(
                     checked = supportsVision,
                     onCheckedChange = { supportsVision = it }
                 )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Text(
-                    text = "🏷️ Titelgenerierung",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(text = "Ausführendes Titel-Modell:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(modifier = Modifier.height(4.dp))
-
-                var dropdownExpanded by remember { mutableStateOf(false) }
-                val selectedModelDisplayName = when (titleModelPathInput) {
-                    "__self__" -> "Dieses Modell (${model.displayName})"
-                    "__simple__" -> "Simpler Standard (kein KI-Aufruf)"
-                    else -> availableModels.find { it.id == titleModelPathInput }?.displayName ?: "Dieses Modell (${model.displayName})"
-                }
-
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = { dropdownExpanded = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(selectedModelDisplayName, maxLines = 1)
-                            Text("▼")
-                        }
-                    }
-
-                    DropdownMenu(
-                        expanded = dropdownExpanded,
-                        onDismissRequest = { dropdownExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Dieses Modell (${model.displayName})") },
-                            onClick = {
-                                titleModelPathInput = "__self__"
-                                dropdownExpanded = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Simpler Standard (kein KI-Aufruf)") },
-                            onClick = {
-                                titleModelPathInput = "__simple__"
-                                dropdownExpanded = false
-                            }
-                        )
-                        HorizontalDivider()
-                        availableModels.forEach { availModel ->
-                            if (availModel.id != model.id) {
-                                DropdownMenuItem(
-                                    text = { Text(availModel.displayName) },
-                                    onClick = {
-                                        titleModelPathInput = availModel.id
-                                        dropdownExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (titleModelPathInput != "__simple__") {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(text = "Zeitpunkt der Generierung:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = titleTimingInput == "during",
-                            onClick = { titleTimingInput = "during" },
-                            label = { Text("Während der Nachricht") },
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        FilterChip(
-                            selected = titleTimingInput == "after",
-                            onClick = { titleTimingInput = "after" },
-                            label = { Text("Nach der Nachricht") },
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                    }
-                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -822,7 +726,7 @@ fun EditModelBottomSheet(
             ) {
                 OutlinedButton(
                     onClick = onDeleteRequest,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    colors =ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                     shape = RoundedCornerShape(16.dp)
                 ) {
@@ -846,8 +750,6 @@ fun EditModelBottomSheet(
                                 supportsVision,
                                 if (model.isRemote) remoteUrlInput.ifBlank { null } else null,
                                 if (model is ModelInfo.Ollama) remoteModelNameInput.ifBlank { null } else null,
-                                titleTimingInput,
-                                titleModelPathInput,
                                 if (isChainModel) chainPathsInput else null
                             )
                         },
@@ -1245,7 +1147,7 @@ fun ModelLibraryScreenPreview() {
             onSaveRemoteModel = { _, _, _, _, _, _, _, _ -> },
             onSaveChainModel = { _, _, _ -> },
             onDeleteModel = {},
-            onUpdateModelMetadata = { _, _, _, _, _, _, _, _, _, _, _ -> },
+            onUpdateModelMetadata = { _, _, _, _, _, _, _, _, _ -> },
             onSelectModel = {},
             onBackClick = {}
         )
