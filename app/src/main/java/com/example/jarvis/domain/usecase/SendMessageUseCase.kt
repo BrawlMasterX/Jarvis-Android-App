@@ -109,7 +109,26 @@ class SendMessageUseCase @Inject constructor(
         // 3. System-Prompt mit Tool-Dokumentation erstellen
         val toolInstructions = ToolPromptBuilder.buildInstructions(includeTitleInstruction = isFirstMessage)
 
-        val workingContextMessages = safeGetMessages().toMutableList()
+        val allMessages = safeGetMessages()
+        val pastMessages = if (allMessages.size > 1) allMessages.dropLast(1) else emptyList()
+        val latestUserMessage = allMessages.lastOrNull()
+
+        val workingContextMessages = mutableListOf<ChatMessage>()
+
+        // Vergangene Nachrichten bereinigt von alten Tool-Tags in den LLM-Kontext einfügen,
+        // damit die KI nicht durch alte Tool-Calls aus früheren Antworten verwirrt wird:
+        for (msg in pastMessages) {
+            if (!msg.isUser && msg.senderName != "System") {
+                val cleanHistoryText = ToolCallParser.removeToolCalls(msg.text)
+                workingContextMessages.add(msg.copy(text = cleanHistoryText.ifBlank { msg.text }))
+            } else {
+                workingContextMessages.add(msg)
+            }
+        }
+        if (latestUserMessage != null) {
+            workingContextMessages.add(latestUserMessage)
+        }
+
         if (toolInstructions.isNotBlank()) {
             val existingSysIndex = workingContextMessages.indexOfFirst { !it.isUser && it.senderName == "System" }
             if (existingSysIndex != -1) {
@@ -129,7 +148,7 @@ class SendMessageUseCase @Inject constructor(
                 sessionManager.updateSession(currentSession)
                 onSessionUpdated()
                 onUiStateUpdate(initialUiState.copy(
-                    activeSession = currentSession,
+                    activeSession = currentSession.copy(),
                     chatHistory = safeGetMessages()
                 ))
             }
@@ -177,7 +196,7 @@ class SendMessageUseCase @Inject constructor(
                     }
 
                     onUiStateUpdate(initialUiState.copy(
-                        activeSession = currentSession,
+                        activeSession = currentSession.copy(),
                         chatHistory = safeGetMessages(),
                         isLoading = true
                     ))
@@ -197,6 +216,7 @@ class SendMessageUseCase @Inject constructor(
                 }
 
                 var hasExecutedDataTool = false
+                var hasExecutedTitleTool = false
 
                 for (call in executableCalls) {
                     if (executedTagMatches.contains(call.fullMatchedText)) {
@@ -212,6 +232,7 @@ class SendMessageUseCase @Inject constructor(
                         if (call.tag == "set:title") {
                             try {
                                 tool.execute(call.jsonArgs, toolContext)
+                                hasExecutedTitleTool = true
                                 Log.d(TAG, "Action-Tool set:title erfolgreich ausgeführt")
                             } catch (e: Exception) {
                                 Log.e(TAG, "Fehler beim Ausführen von set:title", e)
@@ -234,7 +255,7 @@ class SendMessageUseCase @Inject constructor(
                             )
                             workingContextMessages.add(
                                 ChatMessage(
-                                    text = "[Tool-Ergebnis für <${call.tag}>]:\n$result\n\nSetze deine Antwort direkt und nahtlos mit diesem Ergebnis fort.",
+                                    text = "[Web-Suchergebnisse für <${call.tag}>]:\n$result\n\nWICHTIG: Verwende diese Informationen, um die Frage des Nutzers DIREKT, KONKRET und IN EIGENEN WORTEN zu beantworten (z.B. genaue Temperatur und Wetterlage). Liste KEINE Links, URLs oder Such-Auszüge wörtlich auf!",
                                     isUser = false,
                                     senderName = "System"
                                 )
@@ -253,8 +274,49 @@ class SendMessageUseCase @Inject constructor(
                 }
 
                 if (!hasExecutedDataTool) {
+                    // Falls im 1. Turn nur set:title ausgeführt wurde und die KI noch keine inhaltliche Antwort/Websuche geliefert hat:
+                    val isQueryRequiringAnswer = text.contains("wetter", ignoreCase = true) ||
+                            text.contains("morgen", ignoreCase = true) ||
+                            text.contains("heute", ignoreCase = true) ||
+                            text.contains("suche", ignoreCase = true) ||
+                            text.contains("news", ignoreCase = true) ||
+                            text.contains("nachrichten", ignoreCase = true) ||
+                            accumulatedText.isBlank() ||
+                            accumulatedText.length < 50
+
+                    if (hasExecutedTitleTool && iterationCount == 1 && isQueryRequiringAnswer) {
+                        Log.d(TAG, "Title gesetzt, aber keine inhaltliche Antwort/Websuche -> Fordere KI auf, Websuche auszuführen und zu antworten")
+                        workingContextMessages.add(
+                            ChatMessage(
+                                text = accumulatedText,
+                                isUser = false,
+                                senderName = "KI"
+                            )
+                        )
+                        workingContextMessages.add(
+                            ChatMessage(
+                                text = "[System]: Du hast den Titel der Chat-Sitzung gesetzt. Führe nun falls nötig eine Websuche mit <web:search>{\"query\":\"...\"}</web:search> durch und beantworte die Frage des Nutzers vollständig.",
+                                isUser = false,
+                                senderName = "System"
+                            )
+                        )
+                        if (accumulatedText.isNotBlank()) {
+                            previousTurnsText = if (previousTurnsText.isNotBlank()) "$previousTurnsText\n\n$accumulatedText" else accumulatedText
+                        }
+                        continue
+                    }
+
                     Log.d(TAG, "Keine neuen Daten-Tools in Iteration $iterationCount ausgeführt -> Beende Schleife")
                     break
+                }
+            }
+
+            // Automatischer Fallback-Titel, falls die KI nach der 1. Nachricht keinen Titel gesetzt hat
+            if (currentSession.title == "Neuer Chat" || currentSession.title == "Chat") {
+                val fallbackTitle = generateFallbackTitle(text)
+                if (fallbackTitle.isNotBlank()) {
+                    currentSession.title = fallbackTitle
+                    Log.d(TAG, "Fallback-Titel automatisch gesetzt: '$fallbackTitle'")
                 }
             }
 
@@ -264,7 +326,7 @@ class SendMessageUseCase @Inject constructor(
             onSessionUpdated()
 
             onUiStateUpdate(initialUiState.copy(
-                activeSession = currentSession,
+                activeSession = currentSession.copy(),
                 chatHistory = safeGetMessages(),
                 isLoading = false
             ))
@@ -343,5 +405,21 @@ class SendMessageUseCase @Inject constructor(
                 isLoading = false
             ))
         }
+    }
+
+    private fun generateFallbackTitle(prompt: String): String {
+        val clean = prompt.trim()
+            .replace(Regex("""^(hallo|hi|hey|guten tag|bitte|kannst du|kannst du mir|wie|was|warum|wo|wer|welche|welcher|welches)\b""", RegexOption.IGNORE_CASE), "")
+            .trim(' ', '?', '!', '.', ',', ':', ';', '-')
+
+        val target = clean.ifBlank { prompt.trim() }
+        if (target.isBlank()) return "Chat"
+
+        val words = target.split(Regex("""\s+""")).take(5)
+        var title = words.joinToString(" ")
+        if (title.length > 35) {
+            title = title.substring(0, 35).trimEnd()
+        }
+        return title.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
     }
 }

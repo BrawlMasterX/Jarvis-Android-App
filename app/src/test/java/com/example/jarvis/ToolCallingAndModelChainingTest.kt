@@ -54,7 +54,7 @@ class ToolCallingAndModelChainingTest {
         val instructions = ToolPromptBuilder.buildInstructions(includeTitleInstruction = true)
         assertTrue(instructions.contains("<web:search>"))
         assertTrue(instructions.contains("<set:title>"))
-        assertTrue(instructions.contains("Titelgenerierung"))
+        assertTrue(instructions.lowercase().contains("titelgenerierung"))
     }
 
     @Test
@@ -69,6 +69,31 @@ class ToolCallingAndModelChainingTest {
 
         val cleaned = ToolCallParser.removeToolCalls(rawText)
         assertEquals("Ich suche im Netz.  Bitte warten.", cleaned)
+    }
+
+    @Test
+    fun testSetTitleParsingAndCleaning() {
+        val userPromptSnippet = "Wie kann ich Ihnen helfen? <set:title>{\"title\":\"Heute: Wettervoraussage für Morgen\"}</set-title>"
+        val calls = ToolCallParser.parseAllToolCalls(userPromptSnippet)
+
+        assertEquals(1, calls.size)
+        val call = calls.first()
+        assertEquals("set:title", call.tag)
+        assertEquals("{\"title\":\"Heute: Wettervoraussage für Morgen\"}", call.jsonContent)
+
+        val cleaned = ToolCallParser.removeToolCalls(userPromptSnippet)
+        assertEquals("Wie kann ich Ihnen helfen?", cleaned)
+    }
+
+    @Test
+    fun testMalformedJsonTitleParsingFallback() {
+        val malformedSnippet = "Wettersuche <set:title>{\"title\":\"Kandel Wetter\"</title>}</set:title>"
+        val calls = ToolCallParser.parseAllToolCalls(malformedSnippet)
+
+        assertEquals(1, calls.size)
+        val call = calls.first()
+        assertEquals("set:title", call.tag)
+        assertNotNull(call.jsonArgs)
     }
 
     @Test

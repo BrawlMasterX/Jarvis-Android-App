@@ -7,7 +7,7 @@ import org.json.JSONObject
  */
 class SetTitleTool : Tool {
     override val tag: String = "set:title"
-    override val description: String = "Setzt den Titel der aktuellen Chat-Sitzung. Soll in der ersten Nachricht benutzt werden und wenn sich das gespeäch der konservation ändert. Benutze es immer am Ende der Nachrricht."
+    override val description: String = "Setzt den Titel der aktuellen Chat-Sitzung (2-5 Wörter). Verwende dieses Werkzeug am ENDE deiner finalen Antwort an den Nutzer."
     override val parameters: Map<String, Any> = mapOf(
         "title" to mapOf(
             "type" to "string",

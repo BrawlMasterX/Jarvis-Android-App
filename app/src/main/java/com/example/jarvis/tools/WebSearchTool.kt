@@ -16,11 +16,11 @@ class WebSearchTool : Tool {
     private val TAG = "WebSearchTool"
 
     override val tag: String = "web:search"
-    override val description: String = "Durchsucht das Internet und liefert blitzschnell aktuelle Such snippets. Benutze es wenn du zu einem Thema keine Ahnung hast und vor allem für aktuelle Informationen."
+    override val description: String = "Durchsucht das Internet nach aktuellen Informationen (z.B. Wetter, Wettervorhersage, Nachrichten, aktuelle Ereignisse, Daten, Produkte, Fakten). Verwende dieses Werkzeug IMMER bei Fragen zum Wetter, aktuellen Geschehnissen oder Echtzeit-Daten."
     override val parameters: Map<String, Any> = mapOf(
         "query" to mapOf(
             "type" to "string",
-            "description" to "Die Suchanfrage"
+            "description" to "Die präzise Suchanfrage für das Internet (z.B. 'Wetter Berlin morgen')"
         )
     )
 
@@ -89,12 +89,11 @@ class WebSearchTool : Tool {
         }
 
         val sb = StringBuilder()
-        sb.append("Aktuelle Suchergebnisse für '$query':\n\n")
+        sb.append("Gefundene Web-Informationen für '$query':\n\n")
 
         for ((index, item) in items.withIndex()) {
-            sb.append("${index + 1}. **${item.title}**\n")
-            sb.append("   - URL: ${item.url}\n")
-            sb.append("   - Info: ${item.snippet}\n\n")
+            sb.append("Auszug ${index + 1} (${item.title}):\n")
+            sb.append("${item.snippet}\n\n")
         }
 
         return sb.toString().trim()
