@@ -30,9 +30,9 @@ class ChainChatEngine(
             val info = modelInfoProvider(path)
             if (info != null) {
                 val engine = when (info) {
-                    is ModelInfo.Local -> LlamaCppChatEngine(info.path)
-                    is ModelInfo.Ollama -> OllamaChatEngine(rawUrl = info.url, modelName = info.modelName, apiKey = null)
-                    is ModelInfo.JarvisPc -> OllamaChatEngine(rawUrl = info.url, modelName = null, apiKey = null)
+                    is ModelInfo.Local -> LlamaCppChatEngine(info.path, enableThinking = info.supportsThinking)
+                    is ModelInfo.Ollama -> OllamaChatEngine(rawUrl = info.url, modelName = info.modelName, apiKey = null, enableThinking = info.supportsThinking)
+                    is ModelInfo.JarvisPc -> OllamaChatEngine(rawUrl = info.url, modelName = null, apiKey = null, enableThinking = info.supportsThinking)
                     is ModelInfo.Simulation -> SimulatedChatEngine()
                     is ModelInfo.Chain -> null
                 }

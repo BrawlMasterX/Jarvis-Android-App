@@ -1,7 +1,11 @@
 package com.example.jarvis
 
 import android.content.Context
+
 import android.util.Log
+import com.example.jarvis.domain.toolcall.ToolCallRecord
+import com.example.jarvis.domain.toolcall.toJsonArray
+import com.example.jarvis.domain.toolcall.toolCallRecordFromJson
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -11,6 +15,9 @@ class SessionManager(private val context: Context) {
 
     private val TAG = "SessionManager"
     private val SESSIONS_FILE_NAME = "chat_sessions.json"
+
+    // --- Write-Through: Jede Änderung wird sofort persistiert (kein Debounce) ---
+    private val pendingUpdates = LinkedHashMap<String, ChatSession>()
 
     /**
      * Loads all chat sessions from the internal storage.
@@ -36,10 +43,10 @@ class SessionManager(private val context: Context) {
     }
 
     /**
-     * Saves the entire list of sessions to internal storage.
+     * Saves the entire list of sessions to internal storage (atomic write).
      */
     @Synchronized
-    fun saveSessions(sessions: List<ChatSession>) {
+    private fun saveSessions(sessions: List<ChatSession>) {
         try {
             val jsonArray = JSONArray()
             for (session in sessions) {
@@ -58,6 +65,7 @@ class SessionManager(private val context: Context) {
     }
 
     fun addSession(session: ChatSession) {
+        flushPendingUpdates()
         val sessions = getSessions().toMutableList()
         sessions.removeIf { it.id == session.id }
         sessions.add(0, session)
@@ -65,24 +73,46 @@ class SessionManager(private val context: Context) {
     }
 
     fun deleteSession(sessionId: String) {
+        flushPendingUpdates()
         val sessions = getSessions().toMutableList()
         if (sessions.removeIf { it.id == sessionId }) {
             saveSessions(sessions)
         }
     }
 
+    /**
+     * Markiert eine Session als geändert und schreibt sie SOFORT (write-through) auf den Disk.
+     * Keine Verzögerung: jede Nachricht, jeder Titel, jeder Tool-Call überlebt einen Absturz.
+     */
     fun updateSession(updatedSession: ChatSession) {
+        pendingUpdates[updatedSession.id] = updatedSession
+        flushPendingUpdates()
+    }
+
+    /**
+     * Schreibt alle ausstehenden updateSession()-Änderungen sofort auf den Disk.
+     */
+    @Synchronized
+    fun flushPendingUpdates() {
+        if (pendingUpdates.isEmpty()) return
+
+        val updates = LinkedHashMap(pendingUpdates)
+        pendingUpdates.clear()
+
         val sessions = getSessions().toMutableList()
-        val index = sessions.indexOfFirst { it.id == updatedSession.id }
-        if (index != -1) {
-            sessions[index] = updatedSession
-        } else {
-            sessions.add(0, updatedSession)
+        for ((_, session) in updates) {
+            val index = sessions.indexOfFirst { it.id == session.id }
+            if (index != -1) {
+                sessions[index] = session
+            } else {
+                sessions.add(0, session)
+            }
         }
         saveSessions(sessions)
     }
 
     fun updateSessionTitle(sessionId: String, newTitle: String) {
+        flushPendingUpdates()
         val sessions = getSessions().toMutableList()
         val session = sessions.find { it.id == sessionId }
         if (session != null) {
@@ -93,6 +123,7 @@ class SessionManager(private val context: Context) {
     }
 
     fun togglePinSession(sessionId: String) {
+        flushPendingUpdates()
         val sessions = getSessions().toMutableList()
         val session = sessions.find { it.id == sessionId }
         if (session != null) {
@@ -102,6 +133,7 @@ class SessionManager(private val context: Context) {
     }
 
     fun moveSessionToFolder(sessionId: String, folderName: String?) {
+        flushPendingUpdates()
         val sessions = getSessions().toMutableList()
         val session = sessions.find { it.id == sessionId }
         if (session != null) {
@@ -132,10 +164,16 @@ class SessionManager(private val context: Context) {
             msgJson.put("text", msg.text)
             msgJson.put("isUser", msg.isUser)
             msgJson.put("senderName", msg.senderName)
-            if (msg.thought != null) {
-                msgJson.put("thought", msg.thought)
+            if (msg.postToolText != null) {
+                msgJson.put("postToolText", msg.postToolText)
             } else {
-                msgJson.put("thought", JSONObject.NULL)
+                msgJson.put("postToolText", JSONObject.NULL)
+            }
+            if (!msg.thinkingText.isNullOrBlank()) {
+                msgJson.put("thinkingText", msg.thinkingText)
+            }
+            if (msg.toolCalls.isNotEmpty()) {
+                msgJson.put("toolCalls", msg.toolCalls.toJsonArray())
             }
             messagesArray.put(msgJson)
         }
@@ -154,18 +192,48 @@ class SessionManager(private val context: Context) {
         val messagesArray = json.getJSONArray("messages")
         for (i in 0 until messagesArray.length()) {
             val msgJson = messagesArray.getJSONObject(i)
-            val thought = if (msgJson.has("thought") && !msgJson.isNull("thought")) msgJson.getString("thought") else null
+            val postToolText = if (msgJson.has("postToolText") && !msgJson.isNull("postToolText")) msgJson.getString("postToolText") else null
+            val isUser = msgJson.optBoolean("isUser", false)
+            val rawText = msgJson.optString("text", "")
+            val savedThinkingText = msgJson.optString("thinkingText", "").ifBlank { null }
+            val toolCalls = parseToolCalls(msgJson)
+
+            val (finalThinking, cleanedText) = if (!isUser && (rawText.contains("<think", ignoreCase = true) || rawText.contains("<thought", ignoreCase = true) || rawText.contains("<reasoning", ignoreCase = true))) {
+                val split = com.example.jarvis.tools.ToolCallParser.splitThinking(rawText)
+                val textClean = com.example.jarvis.tools.ToolCallParser.removeToolCalls(split.answer)
+                val combinedThink = listOfNotNull(savedThinkingText, split.thinking.ifBlank { null })
+                    .distinct()
+                    .joinToString("\n\n")
+                    .ifBlank { null }
+                Pair(combinedThink, textClean)
+            } else {
+                Pair(savedThinkingText, if (isUser) rawText else com.example.jarvis.tools.ToolCallParser.removeToolCalls(rawText))
+            }
+
             messages.add(
                 ChatMessage(
                     id = msgJson.optString("id", UUID.randomUUID().toString()),
-                    text = msgJson.optString("text", ""),
-                    isUser = msgJson.optBoolean("isUser", false),
+                    text = cleanedText,
+                    isUser = isUser,
                     senderName = msgJson.optString("senderName", "KI"),
-                    thought = thought
+                    toolCalls = toolCalls,
+                    postToolText = postToolText,
+                    thinkingText = finalThinking
                 )
             )
         }
 
         return ChatSession(id, title, messages, lastUpdated, isPinned, folder)
+    }
+
+    private fun parseToolCalls(msgJson: JSONObject): List<ToolCallRecord> {
+        if (!msgJson.has("toolCalls")) return emptyList()
+        return try {
+            val arr = msgJson.getJSONArray("toolCalls")
+            (0 until arr.length()).map { toolCallRecordFromJson(arr.getJSONObject(it)) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse toolCalls of message", e)
+            emptyList()
+        }
     }
 }

@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import java.io.File
 
 class ModelManager(private val context: Context) {
@@ -33,18 +35,25 @@ class ModelManager(private val context: Context) {
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
-    private val _currentModel = MutableStateFlow<ModelInfo>(ModelInfo.SIMULATION)
+    private val _currentModel = MutableStateFlow<ModelInfo>(ModelInfo.Simulation)
     val currentModel: StateFlow<ModelInfo> = _currentModel.asStateFlow()
 
     private val _availableModels = MutableStateFlow<List<ModelInfo>>(emptyList())
     val availableModels: StateFlow<List<ModelInfo>> = _availableModels.asStateFlow()
 
+    private val _modelStatus = MutableStateFlow(ModelStatusInfo())
+    val modelStatus: StateFlow<ModelStatusInfo> = _modelStatus.asStateFlow()
+
     private val managerScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var inactivityJob: Job? = null
+    private var countdownJob: Job? = null
+    var userManuallyUnloaded: Boolean = false
+        private set
     
     init {
         refreshAvailableModels()
         loadPersistedModel()
+        preloadModel()
     }
 
     private fun getModelInfoForFile(file: File): ModelInfo {
@@ -54,14 +63,12 @@ class ModelManager(private val context: Context) {
 
         val customName = prefs.getString("meta_name_$key", null)
         val description = prefs.getString("meta_desc_$key", null)
-        val supportsThinking = prefs.getBoolean("meta_thinking_$key", false)
         val supportsFileUploads = prefs.getBoolean("meta_files_$key", false)
         val supportsVision = prefs.getBoolean("meta_vision_$key", false)
 
         return base.copy(
             customName = customName,
             description = description,
-            supportsThinking = supportsThinking,
             supportsFileUploads = supportsFileUploads,
             supportsVision = supportsVision
         )
@@ -86,9 +93,9 @@ class ModelManager(private val context: Context) {
 
     private fun createEngineForModel(modelInfo: ModelInfo): ChatEngine {
         return when (modelInfo) {
-            is ModelInfo.Local -> LlamaCppChatEngine(modelInfo.path)
-            is ModelInfo.Ollama -> OllamaChatEngine(rawUrl = modelInfo.url, modelName = modelInfo.modelName, apiKey = null)
-            is ModelInfo.JarvisPc -> OllamaChatEngine(rawUrl = modelInfo.url, modelName = null, apiKey = null)
+            is ModelInfo.Local -> LlamaCppChatEngine(modelInfo.path, enableThinking = modelInfo.supportsThinking)
+            is ModelInfo.Ollama -> OllamaChatEngine(rawUrl = modelInfo.url, modelName = modelInfo.modelName, apiKey = null, enableThinking = modelInfo.supportsThinking)
+            is ModelInfo.JarvisPc -> OllamaChatEngine(rawUrl = modelInfo.url, modelName = null, apiKey = null, enableThinking = modelInfo.supportsThinking)
             is ModelInfo.Chain -> ChainChatEngine(modelInfo.modelPaths) { path: String -> getModelInfoForPath(path) }
             is ModelInfo.Simulation -> SimulatedChatEngine()
         }
@@ -98,7 +105,6 @@ class ModelManager(private val context: Context) {
         path: String,
         customName: String?,
         description: String?,
-        supportsThinking: Boolean,
         supportsFileUploads: Boolean,
         supportsVision: Boolean,
         remoteUrl: String? = null,
@@ -114,7 +120,6 @@ class ModelManager(private val context: Context) {
                 is ModelInfo.Local -> modelInfo.copy(
                     customName = customName?.ifBlank { null },
                     description = description?.ifBlank { null },
-                    supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
                     supportsVision = supportsVision
                 )
@@ -123,7 +128,6 @@ class ModelManager(private val context: Context) {
                     url = remoteUrl ?: modelInfo.url,
                     modelName = remoteModelName?.ifBlank { null },
                     description = description?.ifBlank { null },
-                    supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
                     supportsVision = supportsVision
                 )
@@ -131,14 +135,12 @@ class ModelManager(private val context: Context) {
                     customName = customName?.ifBlank { null },
                     url = remoteUrl ?: modelInfo.url,
                     description = description?.ifBlank { null },
-                    supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
                     supportsVision = supportsVision
                 )
                 is ModelInfo.Chain -> {
                     val newPaths = chainPaths ?: modelInfo.modelPaths
                     val firstModelInfo = if (newPaths.isNotEmpty()) getModelInfoForPath(newPaths.first()) else null
-                    val tThinking = firstModelInfo?.supportsThinking ?: modelInfo.supportsThinking
                     val tFiles = firstModelInfo?.supportsFileUploads ?: modelInfo.supportsFileUploads
                     val tVision = firstModelInfo?.supportsVision ?: modelInfo.supportsVision
 
@@ -146,7 +148,6 @@ class ModelManager(private val context: Context) {
                         customName = customName?.ifBlank { null },
                         description = description?.ifBlank { null },
                         modelPaths = newPaths,
-                        supportsThinking = tThinking,
                         supportsFileUploads = tFiles,
                         supportsVision = tVision
                     )
@@ -172,7 +173,6 @@ class ModelManager(private val context: Context) {
         customName: String? = null,
         apiKey: String? = null,
         description: String? = null,
-        supportsThinking: Boolean = false,
         supportsFileUploads: Boolean = false,
         supportsVision: Boolean = false,
         modelType: String = "ollama"
@@ -198,7 +198,6 @@ class ModelManager(private val context: Context) {
                     customName = customName,
                     url = cleanUrl,
                     description = description,
-                    supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
                     supportsVision = supportsVision
                 )
@@ -210,7 +209,6 @@ class ModelManager(private val context: Context) {
                     url = cleanUrl,
                     modelName = remoteModelName,
                     description = description,
-                    supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
                     supportsVision = supportsVision
                 )
@@ -258,7 +256,6 @@ class ModelManager(private val context: Context) {
             val firstModelPath = modelPaths.firstOrNull()
             val firstModelInfo = if (firstModelPath != null) getModelInfoForPath(firstModelPath) else null
 
-            val supportsThinking = firstModelInfo?.supportsThinking ?: false
             val supportsFileUploads = firstModelInfo?.supportsFileUploads ?: false
             val supportsVision = firstModelInfo?.supportsVision ?: false
 
@@ -274,7 +271,6 @@ class ModelManager(private val context: Context) {
                 customName = customName,
                 modelPaths = modelPaths,
                 description = description,
-                supportsThinking = supportsThinking,
                 supportsFileUploads = supportsFileUploads,
                 supportsVision = supportsVision
             )
@@ -310,7 +306,6 @@ class ModelManager(private val context: Context) {
         uri: Uri,
         customName: String? = null,
         description: String? = null,
-        supportsThinking: Boolean = false,
         supportsFileUploads: Boolean = false,
         supportsVision: Boolean = false,
         onProgress: ((Float) -> Unit)? = null
@@ -336,7 +331,6 @@ class ModelManager(private val context: Context) {
                     path = newPath,
                     customName = customName,
                     description = description,
-                    supportsThinking = supportsThinking,
                     supportsFileUploads = supportsFileUploads,
                     supportsVision = supportsVision
                 )
@@ -402,8 +396,10 @@ class ModelManager(private val context: Context) {
 
             if (localModelPath == path) {
                 localModelPath = null
+                (chatEngine as? LlamaCppChatEngine)?.unloadModelFromRam()
                 chatEngine = SimulatedChatEngine()
-                _currentModel.value = ModelInfo.SIMULATION
+                _currentModel.value = ModelInfo.Simulation
+                isEngineLoaded = true
                 resetInactivityTimer()
             }
             
@@ -419,15 +415,17 @@ class ModelManager(private val context: Context) {
     }
 
     suspend fun switchModel(path: String) = withContext(Dispatchers.Default) {
-        if (localModelPath == path && !_currentModel.value.isSimulation) return@withContext
+        if (localModelPath == path && !_currentModel.value.isSimulation && isEngineLoaded) return@withContext
 
         _isLoading.value = true
+        userManuallyUnloaded = false
         try {
             val modelInfo = getModelInfoForPath(path)
             if (modelInfo != null) {
                 localModelPath = path
                 chatEngine = createEngineForModel(modelInfo)
                 _currentModel.value = modelInfo
+                isEngineLoaded = true
 
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putString(KEY_LAST_MODEL_PATH, path).apply()
@@ -440,9 +438,11 @@ class ModelManager(private val context: Context) {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to switch to model: $path", e)
+            (chatEngine as? LlamaCppChatEngine)?.unloadModelFromRam()
             chatEngine = SimulatedChatEngine()
             localModelPath = null
-            _currentModel.value = ModelInfo.SIMULATION
+            _currentModel.value = ModelInfo.Simulation
+            isEngineLoaded = true
         } finally {
             _isLoading.value = false
         }
@@ -452,8 +452,10 @@ class ModelManager(private val context: Context) {
         _isLoading.value = true
         try {
             localModelPath = null
+            (chatEngine as? LlamaCppChatEngine)?.unloadModelFromRam()
             chatEngine = SimulatedChatEngine()
-            _currentModel.value = ModelInfo.SIMULATION
+            _currentModel.value = ModelInfo.Simulation
+            isEngineLoaded = true
 
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit().remove(KEY_LAST_MODEL_PATH).apply()
@@ -467,20 +469,226 @@ class ModelManager(private val context: Context) {
         }
     }
 
-    private fun resetInactivityTimer() {
+    suspend fun refreshLiveModelStatus() = withContext(Dispatchers.IO) {
+        val current = _currentModel.value
+        when {
+            current.isSimulation -> {
+                _modelStatus.value = ModelStatusInfo(
+                    state = ModelEngineState.SIMULATION,
+                    modelName = "Simulations-Modus",
+                    remainingSeconds = -1,
+                    systemMemoryInfo = getSystemMemoryUsageInfo()
+                )
+            }
+            current.isRemote -> {
+                val engine = chatEngine
+                val loadedModels = if (engine is OllamaChatEngine) engine.checkLoadedModels() else emptyList()
+                val isLoadedOnServer = loadedModels.isNotEmpty()
+                _modelStatus.value = ModelStatusInfo(
+                    state = if (isLoadedOnServer) ModelEngineState.LOADED else ModelEngineState.UNLOADED,
+                    modelName = current.displayName,
+                    remainingSeconds = -1,
+                    isRemote = true,
+                    systemMemoryInfo = if (isLoadedOnServer) "Ollama PS: Modell aktiv im Server-RAM/VRAM" else "Ollama PS: Modell im Standby"
+                )
+            }
+            else -> {
+                val currentRemaining = if (isEngineLoaded && unloadTargetTimeMs > 0) {
+                    maxOf(0L, (unloadTargetTimeMs - System.currentTimeMillis()) / 1000L).toInt()
+                } else if (isEngineLoaded) 300 else 0
+                _modelStatus.value = ModelStatusInfo(
+                    state = if (isEngineLoaded) ModelEngineState.LOADED else ModelEngineState.UNLOADED,
+                    modelName = current.displayName,
+                    remainingSeconds = currentRemaining,
+                    systemMemoryInfo = getSystemMemoryUsageInfo()
+                )
+            }
+        }
+    }
+
+    private var isEngineLoaded: Boolean = false
+    private var unloadTargetTimeMs: Long = 0L
+
+    fun getSystemMemoryUsageInfo(): String {
+        val base = try {
+            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            val memoryInfo = android.app.ActivityManager.MemoryInfo()
+            activityManager?.getMemoryInfo(memoryInfo)
+            val availGb = memoryInfo.availMem / (1024.0 * 1024.0 * 1024.0)
+            val totalGb = memoryInfo.totalMem / (1024.0 * 1024.0 * 1024.0)
+            String.format(java.util.Locale.getDefault(), "System-RAM: %.2f GB frei / %.2f GB gesamt", availGb, totalGb)
+        } catch (_: Throwable) {
+            ""
+        }
+        val llama = getLlamaCppMemoryInfo()
+        return if (llama.isNotEmpty()) "$base\n$llama" else base
+    }
+
+    /**
+     * Echte, abgefragte llama.cpp-Werte (Aequivalent zu "ollama ps"):
+     * Tensor-Groesse, Parameterzahl und echter Prozess-RAM aus /proc/self/status.
+     */
+    private fun getLlamaCppMemoryInfo(): String {
+        val engine = chatEngine as? LlamaCppChatEngine ?: return ""
+        val stats = engine.getNativeMemoryStats() ?: return ""
+        val locale = java.util.Locale.getDefault()
+        val gb = 1024.0 * 1024.0 * 1024.0
+        return String.format(
+            locale,
+            "llama.cpp: Modell-Tensoren: %.2f GB · %.1fM Parameter · Prozess-RAM: %.2f GB (Höchstwert %.2f GB)",
+            stats.tensorBytes / gb,
+            stats.paramCount / 1_000_000.0,
+            stats.processVmRssKb / 1024.0 / 1024.0,
+            stats.processVmHwmKb / 1024.0 / 1024.0
+        )
+    }
+
+    fun resetInactivityTimer(durationSeconds: Int = 300) {
         inactivityJob?.cancel()
-        inactivityJob = managerScope.launch {
-            delay(5 * 60 * 1000)
-            unloadModel()
+        countdownJob?.cancel()
+
+        val current = _currentModel.value
+
+        if (current.isSimulation) {
+            _modelStatus.value = ModelStatusInfo(
+                state = ModelEngineState.SIMULATION,
+                modelName = "Simulations-Modus",
+                remainingSeconds = -1,
+                systemMemoryInfo = getSystemMemoryUsageInfo()
+            )
+            return
+        }
+
+        if (current.isRemote) {
+            _modelStatus.value = ModelStatusInfo(
+                state = ModelEngineState.REMOTE,
+                modelName = current.displayName,
+                remainingSeconds = -1,
+                isRemote = true,
+                systemMemoryInfo = getSystemMemoryUsageInfo()
+            )
+            return
+        }
+
+        // Timer startet ERST, wenn das Modell wirklich im RAM geladen ist
+        val llamaEngine = chatEngine as? LlamaCppChatEngine
+        val stats = llamaEngine?.getNativeMemoryStats()
+        if (stats == null || !stats.loaded) {
+            Log.w(TAG, "resetInactivityTimer ignoriert: Modell ist noch nicht wirklich im RAM geladen.")
+            return
+        }
+
+        isEngineLoaded = true
+        unloadTargetTimeMs = System.currentTimeMillis() + (durationSeconds * 1000L)
+
+        val initialRemaining = durationSeconds
+        _modelStatus.value = ModelStatusInfo(
+            state = ModelEngineState.LOADED,
+            modelName = current.displayName,
+            remainingSeconds = initialRemaining,
+            systemMemoryInfo = getSystemMemoryUsageInfo()
+        )
+
+        countdownJob = managerScope.launch {
+            while (isEngineLoaded) {
+                val now = System.currentTimeMillis()
+                val remaining = maxOf(0L, (unloadTargetTimeMs - now) / 1000L).toInt()
+
+                if (remaining <= 0) {
+                    unloadModel()
+                    break
+                }
+
+                _modelStatus.value = ModelStatusInfo(
+                    state = ModelEngineState.LOADED,
+                    modelName = current.displayName,
+                    remainingSeconds = remaining,
+                    systemMemoryInfo = getSystemMemoryUsageInfo()
+                )
+                delay(1000L)
+            }
+        }
+    }
+
+    fun unloadModelManually() {
+        Log.d(TAG, "Manuelles Entladen des Modells angefordert.")
+        userManuallyUnloaded = true
+        unloadModel()
+    }
+
+    fun checkAndAutoLoadOnResume() {
+        val current = _currentModel.value
+        if (!current.isSimulation && !current.isRemote && !userManuallyUnloaded && !isEngineLoaded) {
+            Log.d(TAG, "App resumed on MainActivity: auto-loading model into RAM.")
+            preloadModel()
         }
     }
 
     private fun unloadModel() {
-        if (localModelPath != null && !_currentModel.value.isRemote) {
-            Log.d(TAG, "Inactivity detected. Unloading native model to save RAM.")
+        inactivityJob?.cancel()
+        countdownJob?.cancel()
+        unloadTargetTimeMs = 0L
+
+        if (!_currentModel.value.isRemote && !_currentModel.value.isSimulation) {
+            Log.d(TAG, "Unloading native model engine from RAM.")
+            (chatEngine as? LlamaCppChatEngine)?.unloadModelFromRam()
+            LlamaCppChatEngine.forceUnloadNativeModel()
+            isEngineLoaded = false
             chatEngine = SimulatedChatEngine()
-            localModelPath = null
-            _currentModel.value = ModelInfo.SIMULATION
+            _modelStatus.value = ModelStatusInfo(
+                state = ModelEngineState.UNLOADED,
+                modelName = _currentModel.value.displayName,
+                remainingSeconds = 0,
+                systemMemoryInfo = getSystemMemoryUsageInfo()
+            )
+        }
+    }
+
+    fun preloadModel() {
+        val current = _currentModel.value
+        if (!current.isSimulation && !current.isRemote) {
+            userManuallyUnloaded = false
+            managerScope.launch(Dispatchers.IO) {
+                _modelStatus.value = ModelStatusInfo(
+                    state = ModelEngineState.LOADING,
+                    modelName = current.displayName,
+                    remainingSeconds = -1,
+                    systemMemoryInfo = getSystemMemoryUsageInfo()
+                )
+                try {
+                    ensureEngineLoaded()
+                    resetInactivityTimer(300)
+                    Log.d(TAG, "Modell beim Start vorab geladen (5 Min RAM-Timer aktiv): ${current.displayName}")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Fehler beim Vorab-Laden des Modells", e)
+                    _modelStatus.value = ModelStatusInfo(
+                        state = ModelEngineState.UNLOADED,
+                        modelName = current.displayName,
+                        remainingSeconds = 0,
+                        systemMemoryInfo = getSystemMemoryUsageInfo()
+                    )
+                }
+            }
+        } else {
+            resetInactivityTimer(300)
+        }
+    }
+
+    private suspend fun ensureEngineLoaded() = withContext(Dispatchers.IO) {
+        if (!isEngineLoaded) {
+            val current = _currentModel.value
+            if (!current.isSimulation && !current.isRemote) {
+                Log.d(TAG, "Starte echtes Laden der Modell-Engine in den RAM: ${current.displayName}")
+                _modelStatus.value = ModelStatusInfo(
+                    state = ModelEngineState.LOADING,
+                    modelName = current.displayName,
+                    remainingSeconds = -1,
+                    systemMemoryInfo = getSystemMemoryUsageInfo()
+                )
+                chatEngine = createEngineForModel(current)
+                isEngineLoaded = true
+                Log.d(TAG, "Echtes Laden abgeschlossen: ${current.displayName}")
+            }
         }
     }
 
@@ -494,6 +702,7 @@ class ModelManager(private val context: Context) {
     }
 
     suspend fun testCurrentEngine(): Result<String> {
+        ensureEngineLoaded()
         return if (chatEngine is OllamaChatEngine) {
             chatEngine.testConnection()
         } else {
@@ -510,31 +719,22 @@ class ModelManager(private val context: Context) {
             if (modelInfo != null) {
                 localModelPath = path
                 _currentModel.value = modelInfo
-                managerScope.launch {
-                    _isLoading.value = true
-                    try {
-                        chatEngine = createEngineForModel(modelInfo)
-                        Log.d(TAG, "Model path loaded from prefs: ${modelInfo.displayName}")
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed to load persisted model: $path", e)
-                        chatEngine = SimulatedChatEngine()
-                        localModelPath = null
-                        _currentModel.value = ModelInfo.SIMULATION
-                    } finally {
-                        _isLoading.value = false
-                    }
-                }
+                isEngineLoaded = false
+                // Direkt beim App-Start in den RAM vorab laden!
+                preloadModel()
                 return
             }
         }
         
         chatEngine = SimulatedChatEngine()
-        _currentModel.value = ModelInfo.SIMULATION
+        _currentModel.value = ModelInfo.Simulation
+        isEngineLoaded = true
         Log.d(TAG, "No valid model path loaded, using SimulatedChatEngine")
     }
     
     suspend fun chat(messages: List<ChatMessage>): String {
         resetInactivityTimer()
+        ensureEngineLoaded()
         return try {
             chatEngine.generateResponse(messages)
         } catch (e: Exception) {
@@ -543,9 +743,10 @@ class ModelManager(private val context: Context) {
         }
     }
 
-        fun chatStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> {
+    fun chatStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> = flow {
+        ensureEngineLoaded()
         resetInactivityTimer()
-        return chatEngine.generateResponseStream(messages)
+        emitAll(chatEngine.generateResponseStream(messages))
     }
 
     fun getCurrentEngine(): ChatEngine = chatEngine

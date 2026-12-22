@@ -5,7 +5,11 @@ import kotlinx.coroutines.flow.Flow
 
 data class ChatStreamEvent(
     val chunk: String = "",
-    val thinking: String = ""
+    /**
+     * optionaler Denkprozess-Chunk (Reasoning), falls die Engine/der Server
+     * Denken getrennt liefert (z. B. Ollama-Feld "thinking").
+     */
+    val thinkingChunk: String = ""
 )
 
 interface ChatEngine {

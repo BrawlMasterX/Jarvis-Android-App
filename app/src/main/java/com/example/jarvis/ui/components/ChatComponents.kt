@@ -77,33 +77,6 @@ val CopyIcon = ImageVector.Builder(
     close()
 }.build()
 
-/**
- * Parses <think>...</think> tag from raw text.
- * Returns Pair(thoughtContent, cleanResponseText).
- */
-fun parseThinkTag(raw: String): Pair<String?, String> {
-    val thinkStart = raw.indexOf("<think>", ignoreCase = true)
-    if (thinkStart == -1) {
-        return Pair(null, raw)
-    }
-
-    val beforeThink = raw.substring(0, thinkStart)
-    val afterThinkStart = raw.substring(thinkStart + "<think>".length)
-    val thinkEnd = afterThinkStart.indexOf("</think>", ignoreCase = true)
-
-    return if (thinkEnd != -1) {
-        val thought = afterThinkStart.substring(0, thinkEnd).trim()
-        val afterThinkEnd = afterThinkStart.substring(thinkEnd + "</think>".length)
-        val cleanText = (beforeThink + afterThinkEnd).trim()
-        Pair(thought.ifEmpty { null }, cleanText)
-    } else {
-        // Tag is still open (currently streaming thoughts)
-        val thought = afterThinkStart.trim()
-        val cleanText = beforeThink.trim()
-        Pair(thought.ifEmpty { null }, cleanText)
-    }
-}
-
 // --- MARKDOWN BLOCK STRUCTURE & PARSER ---
 
 sealed class MarkdownBlock {
@@ -408,6 +381,60 @@ fun FormattedMarkdownText(
     }
 }
 
+@Composable
+private fun ThinkingBlock(message: ChatMessage) {
+    if (message.thinkingText.isNullOrBlank()) return
+    val isThinkingActive = message.text.isBlank() && message.postToolText.isNullOrBlank()
+    var thinkingExpanded by remember(message.id) { mutableStateOf(isThinkingActive) }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .widthIn(max = 320.dp)
+            .padding(bottom = 6.dp, top = 2.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { thinkingExpanded = !thinkingExpanded }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isThinkingActive) "🧠 Denken (wird generiert...)" else "🧠 Denken",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = if (thinkingExpanded) {
+                        Icons.Default.KeyboardArrowUp
+                    } else {
+                        Icons.Default.KeyboardArrowDown
+                    },
+                    contentDescription = if (thinkingExpanded) {
+                        "Denkblock einklappen"
+                    } else {
+                        "Denkblock ausklappen"
+                    },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (thinkingExpanded) {
+                Text(
+                    text = message.thinkingText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubble(
@@ -422,14 +449,6 @@ fun MessageBubble(
     val alignment = if (isUser) Alignment.End else Alignment.Start
 
     var menuExpanded by remember { mutableStateOf(false) }
-
-    val (extractedThought, extractedText) = remember(message.text, message.thought) {
-        if (message.thought != null) {
-            Pair(message.thought, message.text)
-        } else {
-            parseThinkTag(message.text)
-        }
-    }
 
     val bubbleColor = if (isUser) {
         MaterialTheme.colorScheme.primary
@@ -449,7 +468,8 @@ fun MessageBubble(
         RoundedCornerShape(20.dp, 20.dp, 20.dp, 4.dp)
     }
 
-    val displayText = if (!isUser && extractedThought != null) extractedText else message.text
+    val displayText = message.text
+    val hasToolCalls = !isUser && message.toolCalls.isNotEmpty()
 
     Column(
         modifier = Modifier
@@ -466,11 +486,12 @@ fun MessageBubble(
             )
         }
 
-        if (!isUser && extractedThought != null) {
-            ThoughtProcessBubble(thought = extractedThought)
+        // 1. Wenn KEINE Tool-Calls vorhanden sind, Denkblock oben vor dem Antwort-Text anzeigen
+        if (!isUser && !hasToolCalls) {
+            ThinkingBlock(message)
         }
 
-        if (isUser || extractedText.isNotBlank() || extractedThought == null) {
+        if (isUser || displayText.isNotBlank()) {
             Box {
                 Surface(
                     shape = shape,
@@ -549,6 +570,38 @@ fun MessageBubble(
                 }
             }
         }
+
+        // 2. Tool Call Card(s)
+        if (hasToolCalls) {
+            ToolCallCard(
+                toolCalls = message.toolCalls,
+                modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+            )
+            // Wenn Tool-Calls vorhanden sind, gehört der Denkblock DIREKT HINTER die Tool-Card (vor die finale Antwort)!
+            ThinkingBlock(message)
+        }
+
+        // 3. Second text bubble: postToolText (Final answer after tool call)
+        if (!isUser && !message.postToolText.isNullOrBlank()) {
+            Box {
+                Surface(
+                    shape = shape,
+                    color = bubbleColor,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .widthIn(max = 320.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        FormattedMarkdownText(
+                            markdownText = message.postToolText,
+                            textColor = textColor
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -591,66 +644,6 @@ fun EditMessageDialog(
             }
         }
     )
-}
-
-@Composable
-fun ThoughtProcessBubble(thought: String) {
-    var isExpanded by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .widthIn(max = 320.dp)
-            .padding(start = 4.dp, bottom = 6.dp)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { isExpanded = !isExpanded }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                    contentDescription = if (isExpanded) "Einklappen" else "Ausklappen",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Gedankengang...",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        if (isExpanded) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp)
-            ) {
-                Text(
-                    text = thought,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-        }
-    }
 }
 
 @Composable
@@ -767,7 +760,9 @@ fun ChatEmptyState() {
 }
 
 @Composable
-fun ThinkingAnimation() {
+fun ThinkingAnimation(
+    label: String = "JARVIS wird geladen..."
+) {
     val infiniteTransition = rememberInfiniteTransition(label = "thinking")
     
     val alpha by infiniteTransition.animateFloat(
@@ -805,7 +800,7 @@ fun ThinkingAnimation() {
         )
         Spacer(modifier = Modifier.width(12.dp))
         Text(
-            text = "JARVIS denkt nach...",
+            text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
             fontWeight = FontWeight.Medium

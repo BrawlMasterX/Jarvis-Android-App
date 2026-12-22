@@ -3,7 +3,6 @@ package com.example.jarvis.engine
 import android.util.Log
 import com.example.jarvis.ChatMessage
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
@@ -12,145 +11,396 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.URL
+import java.net.UnknownHostException
 
 /**
  * ChatEngine Implementation für Ollama und OpenAI-kompatible Server/Gateways.
- * Unterstützt z. B. http://localhost:8000, Tailscale URLs (http://100.x.y.z:11434) etc.
+ * Unterstützt z. B. http://192.168.178.100:11434, http://localhost:8000, Tailscale URLs etc.
  */
 class OllamaChatEngine(
     private val rawUrl: String,
     private val modelName: String? = null,
-    private val apiKey: String? = null
+    private val apiKey: String? = null,
+    var enableThinking: Boolean = false
 ) : ChatEngine {
 
     private val TAG = "OllamaChatEngine"
 
-    private fun getCandidateUrls(): List<String> {
-        val trimmed = rawUrl.trim()
-        if (trimmed.isEmpty()) return listOf("http://localhost:11434/api/chat")
+    /**
+     * Überprüft präzise, ob die App in einem echten Android-Emulator ausgeführt wird.
+     * Schließt echte Hardware (z. B. Qualcomm, Exynos, MediaTek, Kirin) zuverlässig aus.
+     */
+    private fun isEmulator(): Boolean {
+        return try {
+            val hardware = android.os.Build.HARDWARE ?: ""
+            val model = android.os.Build.MODEL ?: ""
+            val product = android.os.Build.PRODUCT ?: ""
+            val fingerprint = android.os.Build.FINGERPRINT ?: ""
 
-        if (trimmed.endsWith("/api/chat") || trimmed.endsWith("/v1/chat/completions") || trimmed.endsWith("/api/generate")) {
-            return listOf(trimmed)
+            hardware.contains("goldfish") ||
+                    hardware.contains("ranchu") ||
+                    model.contains("google_sdk") ||
+                    model.contains("Emulator") ||
+                    model.contains("Android SDK built for x86") ||
+                    product.contains("sdk_gphone") ||
+                    product.contains("google_sdk") ||
+                    (fingerprint.startsWith("generic") &&
+                            !hardware.contains("qcom") &&
+                            !hardware.contains("exynos") &&
+                            !hardware.contains("mtk") &&
+                            !hardware.contains("kirin"))
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Ermittelt die bereinigte Basis-URL des Ollama-Servers ohne Pfadsuffixe wie /api/chat, /v1 etc.
+     */
+    private fun getCleanBaseUrl(): String {
+        var url = rawUrl.trim()
+        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+            url = "http://$url"
         }
 
-        val base = trimmed.removeSuffix("/")
-        return listOf(
-            "$base/api/chat",
-            "$base/v1/chat/completions",
-            base
+        // Falls wir im Emulator laufen, ersetze localhost/127.0.0.1 durch 10.0.2.2 (Host PC Interface)
+        if (isEmulator()) {
+            if (url.contains("localhost", ignoreCase = true)) {
+                url = url.replace("localhost", "10.0.2.2", ignoreCase = true)
+            } else if (url.contains("127.0.0.1")) {
+                url = url.replace("127.0.0.1", "10.0.2.2")
+            }
+        }
+
+        while (url.endsWith("/")) {
+            url = url.dropLast(1).trim()
+        }
+        val suffixesToRemove = listOf(
+            "/api/chat",
+            "/v1/chat/completions",
+            "/api/generate",
+            "/api/tags",
+            "/v1/models",
+            "/api",
+            "/v1"
+        )
+        for (suffix in suffixesToRemove) {
+            if (url.endsWith(suffix, ignoreCase = true)) {
+                url = url.substring(0, url.length - suffix.length).trim()
+                while (url.endsWith("/")) {
+                    url = url.dropLast(1).trim()
+                }
+            }
+        }
+        val fallbackDefault = if (isEmulator()) "http://10.0.2.2:11434" else "http://localhost:11434"
+        return url.ifBlank { fallbackDefault }
+    }
+
+    /**
+     * Erstellt eine Liste von Kandidaten-Endpunkten für Chat-Anfragen.
+     */
+    private fun getCandidateUrls(): List<String> {
+        val trimmed = rawUrl.trim()
+        val cleanBase = getCleanBaseUrl()
+
+        val candidates = mutableListOf<String>()
+
+        if (trimmed.endsWith("/api/chat", ignoreCase = true) ||
+            trimmed.endsWith("/v1/chat/completions", ignoreCase = true) ||
+            trimmed.endsWith("/api/generate", ignoreCase = true)) {
+            candidates.add(trimmed)
+        }
+
+        candidates.add("$cleanBase/api/chat")
+        candidates.add("$cleanBase/v1/chat/completions")
+        candidates.add("$cleanBase/api/generate")
+
+        return candidates.distinct()
+    }
+
+    /**
+     * Prüft, ob es sich um einen reinen Netzwerk-/Socket-Verbindungsfehler handelt.
+     */
+    private fun isSocketOrNetworkFailure(e: Exception): Boolean {
+        return e is SocketTimeoutException ||
+                e is ConnectException ||
+                e is UnknownHostException ||
+                e is NoRouteToHostException ||
+                e is SocketException
+    }
+
+    /**
+     * Formatiert Socket- und Netzwerkfehler in eine verständliche und handlungsrelevante Fehlermeldung.
+     */
+    private fun formatNetworkException(e: Exception, targetUrl: String = ""): Exception {
+        val cleanBase = if (targetUrl.isNotBlank()) {
+            OllamaChatEngine(targetUrl).getCleanBaseUrl()
+        } else {
+            getCleanBaseUrl()
+        }
+        val hostAndPort = try {
+            val uri = URI(cleanBase)
+            val host = uri.host ?: cleanBase
+            val port = if (uri.port != -1) ":${uri.port}" else ""
+            "$host$port"
+        } catch (_: Exception) {
+            cleanBase
+        }
+
+        val port = extractPort(cleanBase)
+
+        return when (e) {
+            is SocketTimeoutException -> {
+                Exception(
+                    "Zeitüberschreitung bei Verbindung zu $hostAndPort. " +
+                    "Stelle sicher, dass Ollama läuft, OLLAMA_HOST=0.0.0.0 gesetzt ist " +
+                    "und die Firewall Port $port freigibt. " +
+                    "Unter Android 16+ zusätzlich prüfen: App-Berechtigungen → 'Nearby devices' " +
+                    "(Lokales Netzwerk) erlauben, sonst blockiert das System alle LAN-Verbindungen.", e
+                )
+            }
+            is ConnectException -> {
+                Exception(
+                    "Verbindung verweigert zu $hostAndPort. " +
+                    "Kein Server aktiv unter dieser Adresse. Prüfe, ob Ollama gestartet ist und auf 0.0.0.0 lauscht.", e
+                )
+            }
+            is UnknownHostException -> {
+                Exception(
+                    "Host '$hostAndPort' konnte nicht aufgelöst werden. Bitte überprüfe die Server-Adresse.", e
+                )
+            }
+            is NoRouteToHostException -> {
+                Exception(
+                    "Keine Route zu $hostAndPort. Stelle sicher, dass Smartphone und Server im selben WLAN/Netzwerk sind.", e
+                )
+            }
+            else -> {
+                val msg = e.message ?: e.javaClass.simpleName
+                Exception("Verbindungsfehler zu $hostAndPort: $msg", e)
+            }
+        }
+    }
+
+    private fun extractPort(urlStr: String): String {
+        return try {
+            val uri = URI(urlStr)
+            if (uri.port != -1) uri.port.toString() else "11434"
+        } catch (_: Exception) {
+            "11434"
+        }
+    }
+
+    /**
+     * Löst den effektiven Modellnamen auf. Falls kein Name angegeben ist oder "default" übergeben wurde,
+     * wird per GET /api/tags auf dem Ollama-Server das erste verfügbare Modell abgefragt.
+     */
+    private suspend fun resolveEffectiveModel(): String = withContext(Dispatchers.IO) {
+        val givenModel = modelName?.trim()
+        if (!givenModel.isNullOrBlank() && !givenModel.equals("default", ignoreCase = true)) {
+            return@withContext givenModel
+        }
+
+        val cleanBase = getCleanBaseUrl()
+        var socketFailure: Exception? = null
+
+        // 1. Abfrage über Ollama Native API /api/tags
+        try {
+            val tagsUrl = URL("$cleanBase/api/tags")
+            val conn = (tagsUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 15000
+                setRequestProperty("User-Agent", "JarvisAndroid/1.0")
+                if (!apiKey.isNullOrBlank()) {
+                    setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+                }
+            }
+            if (conn.responseCode in 200..299) {
+                val responseText = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(responseText)
+                val modelsArray = json.optJSONArray("models")
+                if (modelsArray != null && modelsArray.length() > 0) {
+                    val firstModelObj = modelsArray.optJSONObject(0)
+                    val resolvedName = firstModelObj?.optString("name")
+                        ?: firstModelObj?.optString("model")
+                    if (!resolvedName.isNullOrBlank()) {
+                        Log.i(TAG, "Modell automatisch über /api/tags ermittelt: $resolvedName")
+                        return@withContext resolvedName
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Automatische Ermittlung des Modells über /api/tags fehlgeschlagen: ${e.message}")
+            if (isSocketOrNetworkFailure(e)) {
+                socketFailure = e
+            }
+        }
+
+        // Falls bereits der Socket-Aufbau fehlschlug, ist der Server offline/nicht erreichbar.
+        // Vermeide einen zweiten blockierenden Timeout auf /v1/models.
+        socketFailure?.let { throw formatNetworkException(it, rawUrl) }
+
+        // 2. Abfrage über OpenAI API /v1/models
+        try {
+            val modelsUrl = URL("$cleanBase/v1/models")
+            val conn = (modelsUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 15000
+                setRequestProperty("User-Agent", "JarvisAndroid/1.0")
+                if (!apiKey.isNullOrBlank()) {
+                    setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+                }
+            }
+            if (conn.responseCode in 200..299) {
+                val responseText = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(responseText)
+                val dataArray = json.optJSONArray("data")
+                if (dataArray != null && dataArray.length() > 0) {
+                    val firstModelObj = dataArray.optJSONObject(0)
+                    val resolvedName = firstModelObj?.optString("id")
+                    if (!resolvedName.isNullOrBlank()) {
+                        Log.i(TAG, "Modell automatisch über /v1/models ermittelt: $resolvedName")
+                        return@withContext resolvedName
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Automatische Ermittlung des Modells über /v1/models fehlgeschlagen: ${e.message}")
+        }
+
+        throw Exception(
+            "Kein Modell verfügbar: Der Server $cleanBase lieferte keine Modellliste. " +
+                "Bitte wähle ein Modell aus oder lade eines."
         )
     }
 
-    private fun buildJsonPayload(messages: List<ChatMessage>, stream: Boolean): JSONObject {
+    /**
+     * Baut die Stop-Sequenzen für die Anfrage: Jede Generierung stoppt exakt nach einem
+     * vollständigen Tool-Call (Schließ-Tag), damit der Tool-Loop deterministisch
+     * "Tool-Call -> App führt aus -> erzwungene neue Eingabe mit Ergebnis" ablauft.
+     * Denken/Reasoning ist zusätzlich über "think": false hart ausgeschaltet.
+     */
+    private fun buildStopSequences(): JSONArray {
+        val stops = JSONArray()
+        for (tag in com.example.jarvis.tools.ToolRegistry.getAllTags()) {
+            stops.put("</$tag>")
+        }
+        return stops
+    }
+
+    /**
+     * Baut das JSON Payload für Ollama (/api/chat, /v1/chat/completions oder /api/generate).
+     */
+    private fun buildJsonPayload(
+        messages: List<ChatMessage>,
+        stream: Boolean,
+        effectiveModel: String,
+        isGenerateEndpoint: Boolean = false,
+        endpointUrl: String = ""
+    ): JSONObject {
         val payload = JSONObject()
-        val effectiveModel = if (!modelName.isNullOrBlank()) modelName.trim() else "default"
         payload.put("model", effectiveModel)
         payload.put("stream", stream)
 
-        val jsonArray = JSONArray()
-        for (msg in messages) {
-            val msgObj = JSONObject()
-            val role = when {
-                msg.isUser -> "user"
-                msg.senderName == "System" || msg.senderName.startsWith("Tool") -> "system"
-                else -> "assistant"
+        // Denken/Reasoning immer ausschalten: "think": false (Ollama native)
+        // Denken/Reasoning steuern über enableThinking Flag (togglebar per Modell)
+        val options = JSONObject()
+        options.put("think", enableThinking)
+        payload.put("think", enableThinking)
+
+        val isOpenAiEndpoint = endpointUrl.contains("/v1/chat/completions", ignoreCase = true)
+        val stops = buildStopSequences()
+        if (isOpenAiEndpoint) {
+            payload.put("stop", stops)
+            if (!enableThinking) {
+                payload.put("reasoning_effort", "none")
             }
-            msgObj.put("role", role)
-            msgObj.put("content", msg.text)
-            jsonArray.put(msgObj)
+        } else {
+            options.put("stop", stops)
+            payload.put("options", options)
         }
-        payload.put("messages", jsonArray)
+
+        if (isGenerateEndpoint) {
+            val promptText = messages.joinToString("\n") { msg ->
+                val role = if (msg.isUser) "User" else "Assistant"
+                "$role: ${msg.text}"
+            }
+            payload.put("prompt", promptText)
+        } else {
+            val jsonArray = JSONArray()
+            for (msg in messages) {
+                val msgObj = JSONObject()
+                val role = when {
+                    msg.isUser -> "user"
+                    msg.senderName == "System" || msg.senderName.startsWith("Tool") -> "system"
+                    else -> "assistant"
+                }
+                msgObj.put("role", role)
+                msgObj.put("content", msg.text)
+                jsonArray.put(msgObj)
+            }
+            payload.put("messages", jsonArray)
+        }
         return payload
     }
 
-    override suspend fun generateResponse(messages: List<ChatMessage>): String = withContext(Dispatchers.IO) {
-        val candidates = getCandidateUrls()
-        var lastException: Exception? = null
-
-        for (candidateUrl in candidates) {
-            try {
-                Log.d(TAG, "Trying generateResponse with candidate URL: $candidateUrl")
-                val responseBuilder = StringBuilder()
-                val payload = buildJsonPayload(messages, stream = true)
-
-                val connection = (URL(candidateUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 10000
-                    readTimeout = 60000
-                    doInput = true
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    setRequestProperty("Accept", "text/event-stream, application/json")
-                    if (!apiKey.isNullOrBlank()) {
-                        setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
-                    }
-                }
-
-                connection.outputStream.use { os ->
-                    os.write(payload.toString().toByteArray(Charsets.UTF_8))
-                    os.flush()
-                }
-
-                val responseCode = connection.responseCode
-                if (responseCode in 200..299) {
-                    BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { reader ->
-                        var line: String?
-                        while (reader.readLine().also { line = it } != null) {
-                            val event = parseEventFromLine(line!!)
-                            if (event != null && event.chunk.isNotEmpty()) {
-                                responseBuilder.append(event.chunk)
-                            }
-                        }
-                    }
-                    val result = responseBuilder.toString()
-                    if (result.isNotBlank()) {
-                        return@withContext result
-                    }
-                } else if (responseCode == 404 && candidates.size > 1) {
-                    Log.w(TAG, "Candidate URL $candidateUrl returned 404, trying next candidate")
-                    continue
-                } else {
-                    val errorText = try {
-                        connection.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
-                    } catch (e: Exception) {
-                        ""
-                    }
-                    throw Exception("HTTP $responseCode: ${connection.responseMessage}. $errorText")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error connecting to $candidateUrl: ${e.message}")
-                lastException = e
+    /**
+     * Einheitliche Verbindungokonfiguration für alle POST-Anfragen.
+     */
+    private fun openConnection(urlStr: String): HttpURLConnection {
+        return (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15000
+            readTimeout = 300000 // 5 Minuten Timeout für das Laden großer Modelle in den VRAM
+            doInput = true
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("Accept", "text/event-stream, application/json")
+            setRequestProperty("User-Agent", "JarvisAndroid/1.0")
+            if (!apiKey.isNullOrBlank()) {
+                setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
             }
         }
-
-        throw lastException ?: Exception("Verbindung fehlgeschlagen für $rawUrl")
     }
 
-    override fun generateResponseStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> = callbackFlow {
+    private fun readErrorText(connection: HttpURLConnection): String {
+        return try {
+            connection.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    /**
+     * Gemeinsame Anfrage-Logik für [generateResponse] und [generateResponseStream]:
+     * probiert die Kandidaten-Endpunkte der Reihe nach ab und liefert jedes Event an [onEvent].
+     */
+    private suspend fun performChatRequest(
+        messages: List<ChatMessage>,
+        effectiveModel: String,
+        onEvent: (ChatStreamEvent) -> Unit
+    ): Unit = withContext(Dispatchers.IO) {
         val candidates = getCandidateUrls()
-        var success = false
         var lastException: Exception? = null
+        var success = false
 
         for (candidateUrl in candidates) {
+            var connection: HttpURLConnection? = null
             try {
-                Log.d(TAG, "Streaming response from candidate URL: $candidateUrl")
-                val payload = buildJsonPayload(messages, stream = true)
+                Log.d(TAG, "Chat-Anfrage an $candidateUrl (Modell: $effectiveModel)")
+                val isGenerate = candidateUrl.endsWith("/api/generate", ignoreCase = true)
+                val payload = buildJsonPayload(messages, stream = true, effectiveModel, isGenerateEndpoint = isGenerate, endpointUrl = candidateUrl)
 
-                val connection = (URL(candidateUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 10000
-                    readTimeout = 120000
-                    doInput = true
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    setRequestProperty("Accept", "text/event-stream, application/json")
-                    if (!apiKey.isNullOrBlank()) {
-                        setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
-                    }
-                }
-
+                connection = openConnection(candidateUrl)
                 connection.outputStream.use { os ->
                     os.write(payload.toString().toByteArray(Charsets.UTF_8))
                     os.flush()
@@ -162,37 +412,61 @@ class OllamaChatEngine(
                     BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { reader ->
                         var line: String?
                         while (reader.readLine().also { line = it } != null) {
-                            val event = parseEventFromLine(line!!)
-                            if (event != null && (event.chunk.isNotEmpty() || event.thinking.isNotEmpty())) {
-                                trySend(event)
+                            val event = parseEventFromLine(line!!) ?: continue
+                            if (event.chunk.isNotEmpty()) {
+                                onEvent(event)
                             }
                         }
                     }
-                    close()
                     break
                 } else if (responseCode == 404 && candidates.size > 1) {
-                    Log.w(TAG, "Candidate $candidateUrl returned 404, trying next")
+                    val errorText = readErrorText(connection)
+                    Log.w(TAG, "Kandidatin $candidateUrl lieferte 404 ($errorText), nächster Kandidat")
                     continue
                 } else {
-                    val errorText = try {
-                        connection.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
-                    } catch (e: Exception) {
-                        ""
-                    }
-                    throw Exception("HTTP $responseCode: ${connection.responseMessage}. $errorText")
+                    val errorText = readErrorText(connection)
+                    throw Exception("HTTP $responseCode (${connection.responseMessage}): $errorText")
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Streaming error on $candidateUrl: ${e.message}")
+                Log.e(TAG, "Fehler bei Anfrage an $candidateUrl (Modell: $effectiveModel)", e)
                 lastException = e
+                // Bei Socket-/Netzwerkfehlern schlagen alle weiteren Kandidaten auf demselben Host fehl.
+                if (isSocketOrNetworkFailure(e)) {
+                    break
+                }
+            } finally {
+                connection?.disconnect()
             }
         }
 
         if (!success) {
-            close(lastException ?: Exception("Verbindung fehlgeschlagen"))
+            throw lastException?.let { formatNetworkException(it, rawUrl) }
+                ?: Exception("Verbindung zu $rawUrl fehlgeschlagen")
         }
+    }
 
-        awaitClose {
-            // Clean up if scope is cancelled
+    override suspend fun generateResponse(messages: List<ChatMessage>): String = withContext(Dispatchers.IO) {
+        val responseBuilder = StringBuilder()
+        performChatRequest(messages, resolveEffectiveModel()) { event ->
+            if (event.chunk.isNotEmpty()) {
+                responseBuilder.append(event.chunk)
+            }
+        }
+        val result = responseBuilder.toString()
+        if (result.isBlank()) {
+            throw Exception("Modell hat eine leere Antwort geliefert.")
+        }
+        result
+    }
+
+    override fun generateResponseStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> = callbackFlow {
+        try {
+            performChatRequest(messages, resolveEffectiveModel()) { event ->
+                trySend(event)
+            }
+            close()
+        } catch (e: Exception) {
+            close(e)
         }
     }.flowOn(Dispatchers.IO)
 
@@ -205,52 +479,59 @@ class OllamaChatEngine(
         return try {
             val json = JSONObject(jsonStr)
 
-            // 1. Direct "chunk" and "thinking" fields
-            val chunkField = json.optString("chunk", "")
-            val thinkingField = json.optString("thinking", "")
-            val reasoningField = json.optString("reasoning", "")
+            // Falls der Server ein Error-Objekt im Stream meldet
+            if (json.has("error")) {
+                val errMessage = json.optString("error", "Unbekannter Server-Fehler")
+                Log.e(TAG, "Fehler im Ollama Stream-Event empfangen: $errMessage")
+                return ChatStreamEvent(chunk = " [Fehler: $errMessage]")
+            }
 
-            var textContent = chunkField
-            var thoughtContent = if (thinkingField.isNotEmpty()) thinkingField else reasoningField
+            // 1. Direkt geliefertes Feld "chunk" oder "content"
+            var textContent = json.optString("chunk", "").ifEmpty { json.optString("content", "") }
+            // Denkprozess: Ollama nativ liefert "thinking", OpenAI-kompatible
+            // Server oft "reasoning_content", "reasoning" oder "thought".
+            var thinkingContent = json.optString("thinking", "")
+                .ifEmpty { json.optString("reasoning_content", "") }
+                .ifEmpty { json.optString("reasoning", "") }
+                .ifEmpty { json.optString("thought", "") }
 
-            // 2. Fallback: Ollama /api/chat format: {"message": {"content": "...", "thinking": "..."}}
+            // 2. Ollama /api/chat Format: {"message": {"content": "...", "thinking": "..."}}
             if (json.has("message")) {
                 val msgObj = json.optJSONObject("message")
                 if (msgObj != null) {
                     if (textContent.isEmpty() && msgObj.has("content")) {
                         textContent = msgObj.optString("content", "")
                     }
-                    if (thoughtContent.isEmpty() && msgObj.has("thinking")) {
-                        thoughtContent = msgObj.optString("thinking", "")
-                    } else if (thoughtContent.isEmpty() && msgObj.has("reasoning")) {
-                        thoughtContent = msgObj.optString("reasoning", "")
+                    if (thinkingContent.isEmpty()) {
+                        thinkingContent = msgObj.optString("thinking", "")
+                            .ifEmpty { msgObj.optString("reasoning_content", "") }
+                            .ifEmpty { msgObj.optString("reasoning", "") }
+                            .ifEmpty { msgObj.optString("thought", "") }
                     }
                 }
             }
 
-            // 3. Fallback: Ollama /api/generate format: {"response": "..."}
+            // 3. Ollama /api/generate Format: {"response": "..."}
             if (textContent.isEmpty() && json.has("response")) {
                 textContent = json.optString("response", "")
             }
 
-            // 4. Fallback: OpenAI /v1/chat/completions format: {"choices": [{"delta": {"content": "...", "thinking": "..."}}]}
+            // 4. OpenAI /v1/chat/completions Format: {"choices": [{"delta": {"content": "...", "reasoning_content": "..."}}]}
             if (json.has("choices")) {
                 val choices = json.optJSONArray("choices")
                 if (choices != null && choices.length() > 0) {
                     val choice = choices.optJSONObject(0)
                     if (choice != null) {
-                        val delta = choice.optJSONObject("delta")
-                        if (delta != null) {
-                            if (textContent.isEmpty() && delta.has("content")) {
-                                textContent = delta.optString("content", "")
+                        val deltaObj = choice.optJSONObject("delta")
+                        if (deltaObj != null) {
+                            if (textContent.isEmpty() && deltaObj.has("content")) {
+                                textContent = deltaObj.optString("content", "")
                             }
-                            val reasoningContent = delta.optString("reasoning_content", "")
-                            if (thoughtContent.isEmpty() && delta.has("thinking")) {
-                                thoughtContent = delta.optString("thinking", "")
-                            } else if (thoughtContent.isEmpty() && delta.has("reasoning")) {
-                                thoughtContent = delta.optString("reasoning", "")
-                            } else if (thoughtContent.isEmpty() && reasoningContent.isNotEmpty()) {
-                                thoughtContent = reasoningContent
+                            if (thinkingContent.isEmpty()) {
+                                thinkingContent = deltaObj.optString("reasoning_content", "")
+                                    .ifEmpty { deltaObj.optString("thinking", "") }
+                                    .ifEmpty { deltaObj.optString("reasoning", "") }
+                                    .ifEmpty { deltaObj.optString("thought", "") }
                             }
                         }
                         if (textContent.isEmpty()) {
@@ -261,8 +542,8 @@ class OllamaChatEngine(
                 }
             }
 
-            if (textContent.isNotEmpty() || thoughtContent.isNotEmpty()) {
-                ChatStreamEvent(chunk = textContent, thinking = thoughtContent)
+            if (textContent.isNotEmpty() || thinkingContent.isNotEmpty()) {
+                ChatStreamEvent(chunk = textContent, thinkingChunk = thinkingContent)
             } else {
                 null
             }
@@ -272,48 +553,135 @@ class OllamaChatEngine(
     }
 
     override suspend fun testConnection(): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val trimmed = rawUrl.trim().removeSuffix("/")
-            val rootUrl = trimmed
-                .removeSuffix("/api/chat")
-                .removeSuffix("/v1/chat/completions")
-                .removeSuffix("/v1")
-                .removeSuffix("/api/generate")
+        val cleanBase = getCleanBaseUrl()
 
-            val url = URL("$rootUrl/")
+        // Endpunkte für Verbindungstest in präferierter Reihenfolge
+        val testEndpoints = listOf(
+            "$cleanBase/api/tags",
+            "$cleanBase/v1/models",
+            "$cleanBase/"
+        ).distinct()
+
+        var lastHttpResponseError: String? = null
+        var lastException: Exception? = null
+
+        for (endpointUrl in testEndpoints) {
+            try {
+                val url = URL(endpointUrl)
+                val connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15000
+                    readTimeout = 15000
+                    setRequestProperty("User-Agent", "JarvisAndroid/1.0")
+                    if (!apiKey.isNullOrBlank()) {
+                        setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+                    }
+                }
+
+                val responseCode = connection.responseCode
+                if (responseCode in 200..299) {
+                    val responseText = connection.inputStream.bufferedReader().use { it.readText() }
+
+                    if (endpointUrl.endsWith("/api/tags", ignoreCase = true)) {
+                        val json = JSONObject(responseText)
+                        val modelsArray = json.optJSONArray("models")
+                        val modelNames = mutableListOf<String>()
+                        if (modelsArray != null) {
+                            for (i in 0 until modelsArray.length()) {
+                                val m = modelsArray.optJSONObject(i)
+                                val name = m?.optString("name") ?: m?.optString("model")
+                                if (!name.isNullOrBlank()) modelNames.add(name)
+                            }
+                        }
+                        val modelSummary = if (modelNames.isNotEmpty()) {
+                            "Verfügbare Modelle: ${modelNames.joinToString(", ")}"
+                        } else {
+                            "Server erreichbar"
+                        }
+                        Log.d(TAG, "testConnection /api/tags erfolgreich: $modelSummary")
+                        return@withContext Result.success("Ollama online ($modelSummary)")
+                    } else if (endpointUrl.endsWith("/v1/models", ignoreCase = true)) {
+                        val json = JSONObject(responseText)
+                        val dataArray = json.optJSONArray("data")
+                        val modelNames = mutableListOf<String>()
+                        if (dataArray != null) {
+                            for (i in 0 until dataArray.length()) {
+                                val m = dataArray.optJSONObject(i)
+                                val name = m?.optString("id") ?: m?.optString("name")
+                                if (!name.isNullOrBlank()) modelNames.add(name)
+                            }
+                        }
+                        val modelSummary = if (modelNames.isNotEmpty()) {
+                            "Verfügbare Modelle: ${modelNames.joinToString(", ")}"
+                        } else {
+                            "Server erreichbar"
+                        }
+                        Log.d(TAG, "testConnection /v1/models erfolgreich: $modelSummary")
+                        return@withContext Result.success("OpenAI-Server online ($modelSummary)")
+                    } else {
+                        Log.d(TAG, "testConnection root erfolgreich: HTTP $responseCode - $responseText")
+                        return@withContext Result.success("Server erreichbar: ${responseText.trim()}")
+                    }
+                } else {
+                    val errorText = try { connection.errorStream?.bufferedReader()?.use { it.readText() } ?: "" } catch (e: Exception) { "" }
+                    Log.w(TAG, "testConnection Endpunkt $endpointUrl lieferte HTTP $responseCode: $errorText")
+                    lastHttpResponseError = "HTTP $responseCode (${connection.responseMessage})"
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "testConnection Fehler bei $endpointUrl: ${e.message}")
+                lastException = e
+                // Bei einem Socket-/Netzwerk-Verbindungsfehler schlagen auch andere Pfade auf demselben Host fehl.
+                // Breche sofort ab und liefere eine verständliche Diagnose.
+                if (isSocketOrNetworkFailure(e)) {
+                    val formatted = formatNetworkException(e, cleanBase)
+                    Log.e(TAG, "Verbindungstest abgebrochen wegen Netzwerkfehler: ${formatted.message}")
+                    return@withContext Result.failure(formatted)
+                }
+            }
+        }
+
+        if (lastHttpResponseError != null) {
+            return@withContext Result.failure(Exception("Server erreichbar, aber HTTP-Antwort fehlerhaft: $lastHttpResponseError"))
+        }
+
+        val finalException = lastException?.let { formatNetworkException(it, cleanBase) }
+            ?: Exception("Verbindung zu $cleanBase fehlgeschlagen.")
+        return@withContext Result.failure(finalException)
+    }
+
+    /**
+     * Entspricht "ollama ps": Fragt ab, welche Modelle aktuell im VRAM/RAM des Ollama-Servers geladen sind.
+     */
+    suspend fun checkLoadedModels(): List<String> = withContext(Dispatchers.IO) {
+        val cleanBase = getCleanBaseUrl()
+        try {
+            val url = URL("$cleanBase/api/ps")
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 5000
                 readTimeout = 5000
-            }
-            Log.d(TAG,"connection $connection")
-
-            val responseCode = connection.responseCode
-            Log.d(TAG, "testConnection: $responseCode")
-            if (responseCode in 200..299) {
-                val responseText = connection.inputStream.bufferedReader().use { it.readText() }
-                try {
-                    val json = JSONObject(responseText)
-                    val status = json.optString("status", "")
-                    val service = json.optString("service", "")
-                    if (status.equals("online", ignoreCase = true)) {
-                        return@withContext Result.success("Status: $status | Service: ${service.ifBlank { "Jarvis Gateway" }} (Verbunden)")
-                    } else if (responseText.isNotBlank()) {
-                        return@withContext Result.success("Server erreichbar: $responseText")
-                    }
-                } catch (e: Exception) {
-                    if (responseText.isNotBlank()) {
-                        return@withContext Result.success("Server erreichbar: $responseText")
-                    }
+                setRequestProperty("User-Agent", "JarvisAndroid/1.0")
+                if (!apiKey.isNullOrBlank()) {
+                    setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
                 }
             }
-
-            Result.failure(Exception("Server nicht erreichbar (HTTP $responseCode)"))
-
+            if (connection.responseCode in 200..299) {
+                val responseText = connection.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(responseText)
+                val modelsArray = json.optJSONArray("models")
+                val loadedNames = mutableListOf<String>()
+                if (modelsArray != null) {
+                    for (i in 0 until modelsArray.length()) {
+                        val m = modelsArray.optJSONObject(i)
+                        val name = m?.optString("name") ?: m?.optString("model")
+                        if (!name.isNullOrBlank()) loadedNames.add(name)
+                    }
+                }
+                return@withContext loadedNames
+            }
         } catch (e: Exception) {
-
-            Result.failure(e)
-
+            Log.w(TAG, "Fehler bei GET /api/ps Abfrage: ${e.message}")
         }
+        emptyList()
     }
 }

@@ -48,11 +48,31 @@ class ChatViewModel @Inject constructor(
 
     val availableModels: StateFlow<List<ModelInfo>> = modelManager.availableModels
 
+    val modelStatus: StateFlow<ModelStatusInfo> = modelManager.modelStatus
+
     private var activeGenerationJob: Job? = null
 
     init {
         observeLoading()
         createNewChat()
+    }
+
+    fun extendModelTimer() {
+        modelManager.resetInactivityTimer(300)
+    }
+
+    fun unloadModelNow() {
+        modelManager.unloadModelManually()
+    }
+
+    fun refreshModelStatus() {
+        viewModelScope.launch {
+            modelManager.refreshLiveModelStatus()
+        }
+    }
+
+    fun checkAndAutoLoadOnResume() {
+        modelManager.checkAndAutoLoadOnResume()
     }
 
     fun refreshModels() {

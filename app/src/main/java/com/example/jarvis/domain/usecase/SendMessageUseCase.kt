@@ -1,12 +1,10 @@
 package com.example.jarvis.domain.usecase
 
 import android.content.Context
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.widget.Toast
-import androidx.annotation.RequiresApi
 import com.example.jarvis.AppState
 import com.example.jarvis.ChatMessage
 import com.example.jarvis.ChatSession
@@ -14,18 +12,29 @@ import com.example.jarvis.ChatUiState
 import com.example.jarvis.ModelManager
 import com.example.jarvis.NotificationHelper
 import com.example.jarvis.SessionManager
+import com.example.jarvis.domain.toolcall.ToolCallRecord
+import com.example.jarvis.domain.toolcall.ToolCallStatus
+import com.example.jarvis.tools.ParsedToolCall
 import com.example.jarvis.tools.ToolCallParser
 import com.example.jarvis.tools.ToolContext
 import com.example.jarvis.tools.ToolPromptBuilder
 import com.example.jarvis.tools.ToolRegistry
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import javax.inject.Inject
 
 /**
  * UseCase für das Senden einer Nachricht an die KI.
- * Steuert Orchestrierung zwischen ChatSession, Tool Calling Pipeline, ModelManager und SessionManager.
+ *
+ * Der Tool-Loop ist deterministisch:
+ *  1. Stream vollständig einsammeln
+ *  2. einmalig parsen
+ *  3. alle gefundenen Tool-Calls parallel ausführen
+ *  4. Ergebnisse als Kontext-Nachricht anhängen (nur Working Memory, nicht die sichtbare History)
+ *  5. wiederholen — Abbruch, sobald eine Iteration keine neuen Tool-Calls mehr produziert.
  */
 class SendMessageUseCase @Inject constructor(
     private val modelManager: ModelManager,
@@ -35,8 +44,20 @@ class SendMessageUseCase @Inject constructor(
 
     private val TAG = "SendMessageUseCase"
     private val MAX_TOOL_ITERATIONS = 5
+    /** Drossel für Disk-Writes während des Streamings (Write-Through, aber nicht pro Token). */
+    private val PERSIST_THROTTLE_MS = 300L
+    private val DEFAULT_TITLES = setOf("Neuer Chat", "Chat")
 
-    @RequiresApi(Build.VERSION_CODES.N)
+    /** Schließt die Schließ-Tags aller registrierten Tools ab (inkl. Namens-Varianten wie </set_title>). */
+    private val toolClosingTags: List<String> by lazy {
+        ToolRegistry.getAllTags().flatMap { tag ->
+            listOf(tag, tag.replace(':', '_'), tag.replace(':', '-')).map { "</$it>" }
+        }
+    }
+
+    /** Clientseitiger Hard-Stop: wirft, sobald ein vollständiger Tool-Call im Stream landet. */
+    private class ToolCallStopSignal : Exception("Vollständiger Tool-Call empfangen — Generierung clientseitig gestoppt")
+
     suspend fun execute(
         scope: CoroutineScope,
         currentSession: ChatSession,
@@ -69,130 +90,154 @@ class SendMessageUseCase @Inject constructor(
             isLoading = true
         ))
 
-        val userMessageCount = safeGetMessages().count { it.isUser }
-        val isFirstMessage = (currentSession.title == "Neuer Chat" || currentSession.title == "Chat") && userMessageCount == 1
+        val isFirstMessage = currentSession.title in DEFAULT_TITLES &&
+                safeGetMessages().count { it.isUser } == 1
+
+        // Titel-Stufe 1: sofort deterministischer Fallback-Titel bei der allerersten Nachricht
+        if (isFirstMessage) {
+            currentSession.title = generateFallbackTitle(text)
+            sessionManager.updateSession(currentSession)
+            onSessionUpdated()
+        }
 
         // 2. Verbindungstest
         val activeModelName = modelManager.getLocalModelName() ?: "Simulations-KI"
-        val errorMsg = "Das ausgewählte Modell ($activeModelName) ist nicht erreichbar. Bitte wähle ein anderes Modell aus."
+        val baseErrorMsg = "Das ausgewählte Modell ($activeModelName) ist nicht erreichbar."
         try {
             val connectionResult = modelManager.testCurrentEngine()
             if (connectionResult.isFailure) {
+                val detailMsg = connectionResult.exceptionOrNull()?.message ?: ""
+                val fullError = if (detailMsg.isNotBlank()) "$baseErrorMsg ($detailMsg)" else "$baseErrorMsg Bitte wähle ein anderes Modell aus."
                 Handler(Looper.getMainLooper()).post {
-                    Toast.makeText(context, errorMsg, Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, fullError, Toast.LENGTH_LONG).show()
                 }
                 onUiStateUpdate(initialUiState.copy(
                     activeSession = currentSession,
                     chatHistory = safeGetMessages(),
                     isLoading = false,
                     showModelSelectionSheet = true,
-                    modelUnreachableError = errorMsg,
+                    modelUnreachableError = fullError,
                     pendingAutoResendPrompt = text
                 ))
                 return
             }
         } catch (e: Exception) {
+            val detailMsg = e.message ?: ""
+            val fullError = if (detailMsg.isNotBlank()) "$baseErrorMsg ($detailMsg)" else "$baseErrorMsg Bitte wähle ein anderes Modell aus."
             Handler(Looper.getMainLooper()).post {
-                Toast.makeText(context, errorMsg, Toast.LENGTH_LONG).show()
+                Toast.makeText(context, fullError, Toast.LENGTH_LONG).show()
             }
             onUiStateUpdate(initialUiState.copy(
                 activeSession = currentSession,
                 chatHistory = safeGetMessages(),
                 isLoading = false,
                 showModelSelectionSheet = true,
-                modelUnreachableError = errorMsg,
+                modelUnreachableError = fullError,
                 pendingAutoResendPrompt = text
             ))
             return
         }
 
-        // 3. System-Prompt mit Tool-Dokumentation erstellen
-        val toolInstructions = ToolPromptBuilder.buildInstructions(includeTitleInstruction = isFirstMessage)
-
-        val allMessages = safeGetMessages()
-        val pastMessages = if (allMessages.size > 1) allMessages.dropLast(1) else emptyList()
-        val latestUserMessage = allMessages.lastOrNull()
-
-        val workingContextMessages = mutableListOf<ChatMessage>()
-
-        // Vergangene Nachrichten bereinigt von alten Tool-Tags in den LLM-Kontext einfügen,
-        // damit die KI nicht durch alte Tool-Calls aus früheren Antworten verwirrt wird:
-        for (msg in pastMessages) {
-            if (!msg.isUser && msg.senderName != "System") {
-                val cleanHistoryText = ToolCallParser.removeToolCalls(msg.text)
-                workingContextMessages.add(msg.copy(text = cleanHistoryText.ifBlank { msg.text }))
-            } else {
-                workingContextMessages.add(msg)
-            }
-        }
-        if (latestUserMessage != null) {
-            workingContextMessages.add(latestUserMessage)
-        }
-
-        if (toolInstructions.isNotBlank()) {
-            val existingSysIndex = workingContextMessages.indexOfFirst { !it.isUser && it.senderName == "System" }
-            if (existingSysIndex != -1) {
-                val sysMsg = workingContextMessages[existingSysIndex]
-                workingContextMessages[existingSysIndex] = sysMsg.copy(text = sysMsg.text + toolInstructions)
-            } else {
-                workingContextMessages.add(0, ChatMessage(text = toolInstructions, isUser = false, senderName = "System"))
-            }
-        }
+        // 3. Working Context für das LLM aufbauen (System-Prompt + bereinigte History)
+        val toolInstructions = ToolPromptBuilder.buildInstructions(
+            includeTitleInstruction = isFirstMessage,
+            enableThinking = false
+        )
+        val workingContext = buildWorkingContext(currentSession, toolInstructions)
 
         val toolContext = ToolContext(
             sessionId = currentSession.id,
             modelName = activeModelName,
             onTitleUpdated = { newTitle ->
-                currentSession.title = newTitle
-                currentSession.lastUpdated = System.currentTimeMillis()
-                sessionManager.updateSession(currentSession)
-                onSessionUpdated()
-                onUiStateUpdate(initialUiState.copy(
-                    activeSession = currentSession.copy(),
-                    chatHistory = safeGetMessages()
-                ))
+                val cleanTitle = sanitizeTitle(newTitle)
+                if (cleanTitle.isNotBlank()) {
+                    currentSession.title = cleanTitle
+                    currentSession.lastUpdated = System.currentTimeMillis()
+                    sessionManager.updateSession(currentSession)
+                    onSessionUpdated()
+                    onUiStateUpdate(initialUiState.copy(
+                        activeSession = currentSession.copy(),
+                        chatHistory = safeGetMessages()
+                    ))
+                }
             }
         )
 
-        // 4. Streaming & Inline Tool Calling Schleife
+        // 4. Deterministische Tool-Schleife
         var aiMsg = ChatMessage(text = "", isUser = false, senderName = "KI ($activeModelName)")
-        var iterationCount = 0
-        var previousTurnsText = ""
-        val executedTagMatches = mutableSetOf<String>()
+        val toolRecords = mutableListOf<ToolCallRecord>()
+        var introText = ""
 
         try {
-            while (iterationCount < MAX_TOOL_ITERATIONS) {
-                iterationCount++
-                Log.d(TAG, "--- Starte ReAct-Iteration $iterationCount/$MAX_TOOL_ITERATIONS ---")
-                var accumulatedText = ""
-                var accumulatedThought = ""
+            var iteration = 0
+            var keepLooping = true
 
-                modelManager.chatStream(workingContextMessages).collect { event ->
+            while (iteration < MAX_TOOL_ITERATIONS && keepLooping) {
+                iteration++
+                Log.d(TAG, "--- Loop-Iteration $iteration/$MAX_TOOL_ITERATIONS ---")
+
+                var accumulatedText = ""
+                // Denkprozess separat mitlaufen lassen (wird als Denkblock angezeigt,
+                // nicht in der sichtbaren Antwort-Blase).
+                var accumulatedThinking = ""
+                val previousThinking = if (iteration > 1) aiMsg.thinkingText else null
+                var lastPersistMs = 0L
+
+                try {
+                    modelManager.chatStream(workingContext.toList()).collect { event ->
                     if (event.chunk.isNotEmpty()) {
                         accumulatedText += event.chunk
                     }
-                    if (event.thinking.isNotEmpty()) {
-                        accumulatedThought += event.thinking
+                    if (event.thinkingChunk.isNotEmpty()) {
+                        accumulatedThinking += event.thinkingChunk
                     }
 
-                    val fullDisplayText = if (previousTurnsText.isNotBlank()) {
-                        if (accumulatedText.isNotBlank()) "$previousTurnsText\n\n$accumulatedText" else previousTurnsText
-                    } else {
-                        accumulatedText
+                    // HARD STOP (wie der PC-TagStreamParser): Sobald ein vollständiger
+                    // Tool-Call (Schließ-Tag) im Stream steht, beenden wir die Generierung
+                    // clientseitig sofort — unabhängig davon, ob der Server "stop" unterstützt.
+                    if (toolClosingTags.any { accumulatedText.contains(it) }) {
+                        throw ToolCallStopSignal()
                     }
 
-                    aiMsg = aiMsg.copy(
-                        text = fullDisplayText,
-                        thought = accumulatedThought.ifBlank { null }
-                    )
+                    // Inline <think>...-Tags im Antworttext in den Denkblock ausgliedern
+                    // und Tool-Tags für die Anzeige entfernen.
+                    val split = ToolCallParser.splitThinking(accumulatedText)
+                    val currentIterThinking = listOf(accumulatedThinking, split.thinking)
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n\n")
 
-                    synchronized(currentSession.messages) {
-                        val index = currentSession.messages.indexOfFirst { it.id == aiMsg.id }
-                        if (index != -1) {
-                            currentSession.messages[index] = aiMsg
+                    val fullThinking = if (!previousThinking.isNullOrBlank()) {
+                        if (currentIterThinking.isNotBlank()) {
+                            "$previousThinking\n\n---\n\n$currentIterThinking"
                         } else {
-                            currentSession.messages.add(aiMsg)
+                            previousThinking
                         }
+                    } else {
+                        currentIterThinking
+                    }
+
+                    val cleanCurrentText = ToolCallParser.removeToolCalls(split.answer)
+                    if (iteration == 1) {
+                        aiMsg = aiMsg.copy(
+                            text = cleanCurrentText,
+                            thinkingText = fullThinking.ifBlank { null },
+                            toolCalls = toolRecords.toList()
+                        )
+                    } else {
+                        aiMsg = aiMsg.copy(
+                            postToolText = cleanCurrentText,
+                            thinkingText = fullThinking.ifBlank { null },
+                            toolCalls = toolRecords.toList()
+                        )
+                    }
+                    upsertAiMessage(currentSession, aiMsg)
+
+                    // Disk-I/O gedrosselt (write-through, aber nicht pro Token)
+                    val now = System.currentTimeMillis()
+                    if (now - lastPersistMs >= PERSIST_THROTTLE_MS) {
+                        lastPersistMs = now
+                        sessionManager.updateSession(currentSession)
+                        onSessionUpdated()
                     }
 
                     onUiStateUpdate(initialUiState.copy(
@@ -201,126 +246,71 @@ class SendMessageUseCase @Inject constructor(
                         isLoading = true
                     ))
                 }
+                } catch (_: ToolCallStopSignal) {
+                    Log.d(TAG, "Hard-Stop: Generierung nach vollständigem Tool-Call clientseitig beendet")
+                }
 
-                Log.d(TAG, "Iteration $iterationCount beendet. Stream-Text:\n$accumulatedText")
+                // Am Ende jeder Iteration hart persistieren (write-through, ohne Verzögerung)
+                sessionManager.updateSession(currentSession)
+                onSessionUpdated()
+                Log.d(TAG, "Iteration $iteration beendet. Stream-Länge: ${accumulatedText.length}")
 
-                // Am Ende des jeweiligen Streams Tool-Calls analysieren
-                val parsedCalls = ToolCallParser.parseAllToolCalls(accumulatedText)
-                val executableCalls = parsedCalls.filter { it.jsonArgs != null }
-
-                Log.d(TAG, "Gefundene Tool-Calls in Iteration $iterationCount: ${executableCalls.map { it.tag }}")
+                val executableCalls = ToolCallParser.parseAllToolCalls(accumulatedText)
+                    .filter { it.jsonArgs != null }
+                Log.d(TAG, "Gefundene Tool-Calls außerhalb von Gedankengängen: ${executableCalls.map { it.tag }}")
 
                 if (executableCalls.isEmpty()) {
-                    Log.d(TAG, "Keine executable Tool-Calls in Iteration $iterationCount -> Beende Schleife")
+                    Log.d(TAG, "Keine Tool-Calls mehr -> Schleife beendet")
                     break
                 }
 
-                var hasExecutedDataTool = false
-                var hasExecutedTitleTool = false
+                // Alle Calls parallel ausführen
+                val newRecords = coroutineScope {
+                    executableCalls.map { call ->
+                        async { executeToolCall(call, toolContext) }
+                    }.awaitAll()
+                }
+                toolRecords.addAll(newRecords)
 
-                for (call in executableCalls) {
-                    if (executedTagMatches.contains(call.fullMatchedText)) {
-                        Log.d(TAG, "Tool-Call <${call.tag}> '${call.fullMatchedText}' bereits ausgeführt -> überspringe")
-                        continue
-                    }
-                    executedTagMatches.add(call.fullMatchedText)
-
-                    val tool = ToolRegistry.getTool(call.tag)
-                    if (tool != null && call.jsonArgs != null) {
-                        Log.d(TAG, "Führe Tool <${call.tag}> aus mit Args: ${call.jsonArgs}")
-
-                        if (call.tag == "set:title") {
-                            try {
-                                tool.execute(call.jsonArgs, toolContext)
-                                hasExecutedTitleTool = true
-                                Log.d(TAG, "Action-Tool set:title erfolgreich ausgeführt")
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Fehler beim Ausführen von set:title", e)
-                            }
-                        } else {
-                            val result = try {
-                                tool.execute(call.jsonArgs, toolContext)
-                            } catch (e: Exception) {
-                                "Fehler beim Ausführen des Tools <${call.tag}>: ${e.message}"
-                            }
-
-                            Log.d(TAG, "Tool-Rückgabewert für <${call.tag}> (Länge ${result.length}):\n$result")
-
-                            workingContextMessages.add(
-                                ChatMessage(
-                                    text = accumulatedText,
-                                    isUser = false,
-                                    senderName = "KI"
-                                )
-                            )
-                            workingContextMessages.add(
-                                ChatMessage(
-                                    text = "[Web-Suchergebnisse für <${call.tag}>]:\n$result\n\nWICHTIG: Verwende diese Informationen, um die Frage des Nutzers DIREKT, KONKRET und IN EIGENEN WORTEN zu beantworten (z.B. genaue Temperatur und Wetterlage). Liste KEINE Links, URLs oder Such-Auszüge wörtlich auf!",
-                                    isUser = false,
-                                    senderName = "System"
-                                )
-                            )
-
-                            if (accumulatedText.isNotBlank()) {
-                                previousTurnsText = if (previousTurnsText.isNotBlank()) "$previousTurnsText\n\n$accumulatedText" else accumulatedText
-                            }
-
-                            hasExecutedDataTool = true
-                            break
-                        }
-                    } else {
-                        Log.w(TAG, "Tool <${call.tag}> ist in ToolRegistry nicht registriert!")
-                    }
+                val cleanText = ToolCallParser.removeToolCalls(accumulatedText)
+                if (iteration == 1) {
+                    introText = cleanText
                 }
 
-                if (!hasExecutedDataTool) {
-                    // Falls im 1. Turn nur set:title ausgeführt wurde und die KI noch keine inhaltliche Antwort/Websuche geliefert hat:
-                    val isQueryRequiringAnswer = text.contains("wetter", ignoreCase = true) ||
-                            text.contains("morgen", ignoreCase = true) ||
-                            text.contains("heute", ignoreCase = true) ||
-                            text.contains("suche", ignoreCase = true) ||
-                            text.contains("news", ignoreCase = true) ||
-                            text.contains("nachrichten", ignoreCase = true) ||
-                            accumulatedText.isBlank() ||
-                            accumulatedText.length < 50
+                // Zwischenstand sofort in der History persistieren:
+                // Nachricht der KI vor dem Tool-Call + vollständige Tool-Records überleben jetzt schon einen Absturz.
+                aiMsg = aiMsg.copy(toolCalls = toolRecords.toList())
+                upsertAiMessage(currentSession, aiMsg)
+                sessionManager.updateSession(currentSession)
+                onSessionUpdated()
+                onUiStateUpdate(initialUiState.copy(
+                    activeSession = currentSession.copy(),
+                    chatHistory = safeGetMessages(),
+                    isLoading = true
+                ))
 
-                    if (hasExecutedTitleTool && iterationCount == 1 && isQueryRequiringAnswer) {
-                        Log.d(TAG, "Title gesetzt, aber keine inhaltliche Antwort/Websuche -> Fordere KI auf, Websuche auszuführen und zu antworten")
-                        workingContextMessages.add(
-                            ChatMessage(
-                                text = accumulatedText,
-                                isUser = false,
-                                senderName = "KI"
-                            )
+                val dataCalls = newRecords.filter { it.tag != "set:title" }
+                keepLooping = dataCalls.isNotEmpty() && iteration < MAX_TOOL_ITERATIONS
+
+                if (keepLooping) {
+                    // 1) Die Nachricht der KI VOR dem Tool-Call bleibt im Kontext (Rolle: assistant)
+                    if (introText.isNotBlank()) {
+                        workingContext.add(
+                            ChatMessage(text = introText, isUser = false, senderName = "KI")
                         )
-                        workingContextMessages.add(
-                            ChatMessage(
-                                text = "[System]: Du hast den Titel der Chat-Sitzung gesetzt. Führe nun falls nötig eine Websuche mit <web:search>{\"query\":\"...\"}</web:search> durch und beantworte die Frage des Nutzers vollständig.",
-                                isUser = false,
-                                senderName = "System"
-                            )
-                        )
-                        if (accumulatedText.isNotBlank()) {
-                            previousTurnsText = if (previousTurnsText.isNotBlank()) "$previousTurnsText\n\n$accumulatedText" else accumulatedText
-                        }
-                        continue
                     }
-
-                    Log.d(TAG, "Keine neuen Daten-Tools in Iteration $iterationCount ausgeführt -> Beende Schleife")
-                    break
+                    // 2) Erzwungene neue Eingabe (Rolle: user) mit den Tool-Ergebnissen + History
+                    workingContext.add(
+                        ChatMessage(
+                            text = buildToolResultContext(dataCalls),
+                            isUser = true,
+                            senderName = "System"
+                        )
+                    )
                 }
             }
 
-            // Automatischer Fallback-Titel, falls die KI nach der 1. Nachricht keinen Titel gesetzt hat
-            if (currentSession.title == "Neuer Chat" || currentSession.title == "Chat") {
-                val fallbackTitle = generateFallbackTitle(text)
-                if (fallbackTitle.isNotBlank()) {
-                    currentSession.title = fallbackTitle
-                    Log.d(TAG, "Fallback-Titel automatisch gesetzt: '$fallbackTitle'")
-                }
-            }
-
-            // Stream beenden & Session speichern
+            // Session speichern & UI finalisieren
             currentSession.lastUpdated = System.currentTimeMillis()
             sessionManager.updateSession(currentSession)
             onSessionUpdated()
@@ -335,17 +325,9 @@ class SendMessageUseCase @Inject constructor(
             if (shouldNotify) {
                 NotificationHelper.showChatFinishedNotification(context, currentSession)
             }
-
         } catch (e: kotlinx.coroutines.CancellationException) {
-            if (aiMsg.text.isNotBlank() || !aiMsg.thought.isNullOrBlank()) {
-                synchronized(currentSession.messages) {
-                    val index = currentSession.messages.indexOfFirst { it.id == aiMsg.id }
-                    if (index != -1) {
-                        currentSession.messages[index] = aiMsg
-                    } else {
-                        currentSession.messages.add(aiMsg)
-                    }
-                }
+            if (aiMsg.text.isNotBlank() || !aiMsg.postToolText.isNullOrBlank()) {
+                upsertAiMessage(currentSession, aiMsg)
                 currentSession.lastUpdated = System.currentTimeMillis()
                 if (sessionManager.getSession(currentSession.id) != null) {
                     sessionManager.updateSession(currentSession)
@@ -358,7 +340,7 @@ class SendMessageUseCase @Inject constructor(
             }
             throw e
         } catch (e: Exception) {
-            if (aiMsg.text.isBlank() && aiMsg.thought.isNullOrBlank()) {
+            if (aiMsg.text.isBlank() && aiMsg.postToolText.isNullOrBlank()) {
                 val modelUnreachableError = "Das ausgewählte Modell ($activeModelName) ist nicht erreichbar. Bitte wähle ein anderes Modell aus."
                 synchronized(currentSession.messages) {
                     currentSession.messages.removeIf { it.id == aiMsg.id }
@@ -384,14 +366,7 @@ class SendMessageUseCase @Inject constructor(
 
             val errorText = if (aiMsg.text.isNotBlank()) aiMsg.text + "\n[Fehler: ${e.message}]" else "Fehler: ${e.message}"
             aiMsg = aiMsg.copy(text = errorText)
-            synchronized(currentSession.messages) {
-                val index = currentSession.messages.indexOfFirst { it.id == aiMsg.id }
-                if (index != -1) {
-                    currentSession.messages[index] = aiMsg
-                } else {
-                    currentSession.messages.add(aiMsg)
-                }
-            }
+            upsertAiMessage(currentSession, aiMsg)
 
             currentSession.lastUpdated = System.currentTimeMillis()
             if (sessionManager.getSession(currentSession.id) != null) {
@@ -405,6 +380,134 @@ class SendMessageUseCase @Inject constructor(
                 isLoading = false
             ))
         }
+
+        // Titel-Generierung erfolgt ausschließlich ohne zusätzlichen KI-Aufruf (0ms Fallback)
+        // oder durch das Tool <set:title>, um Ressourcen und Antwortzeiten der Maschine zu schonen.
+    }
+
+    // --- Helpers ---
+
+    /**
+     * Baut den Working Context für das LLM: bereinigte Vergangenheits-Messages
+     * (inkl. postToolText der KI!), die aktuelle Nutzernachricht und den
+     * System-Prompt mit Tool-Dokumentation als einzige, konsistente System-Anleitung.
+     */
+    private fun buildWorkingContext(session: ChatSession, toolInstructions: String): MutableList<ChatMessage> {
+        val allMessages = synchronized(session.messages) { session.messages.toList() }
+        val ctx = mutableListOf<ChatMessage>()
+
+        val pastMessages = if (allMessages.size > 1) allMessages.dropLast(1) else emptyList()
+        for (msg in pastMessages) {
+            if (!msg.isUser && msg.senderName != "System") {
+                val cleaned = ToolCallParser.removeToolCalls(msg.text)
+                val merged = cleaned.ifBlank { msg.text }
+                val post = msg.postToolText?.takeIf { it.isNotBlank() }
+                val finalText = if (post != null) "$merged\n$post".trim() else merged
+                // Leere KI-Nachrichten (reine Tool-Calls) bewusst weglassen — der Kontext soll nicht mit
+                // Leerzeichen/Tool-Restmüll geflutet werden.
+                if (finalText.isNotBlank()) {
+                    ctx.add(msg.copy(text = finalText))
+                }
+            } else if (msg.text.isNotBlank()) {
+                ctx.add(msg)
+            }
+        }
+        allMessages.lastOrNull()?.let { last ->
+            if (last.text.isNotBlank()) {
+                ctx.add(last)
+            }
+        }
+
+        if (toolInstructions.isNotBlank()) {
+            // Einzelne System-Anleitung ganz vorne: konsistenter Systemkontext für jedes Modell.
+            ctx.add(0, ChatMessage(text = toolInstructions.trim(), isUser = false, senderName = "System"))
+        }
+        return ctx
+    }
+
+    /**
+     * Führt einen einzelnen Tool-Call aus und wrapped das Ergebnis strukturiert in einen Record.
+     */
+    private suspend fun executeToolCall(call: ParsedToolCall, toolContext: ToolContext): ToolCallRecord {
+        val startedAt = System.currentTimeMillis()
+        val tool = ToolRegistry.getTool(call.tag)
+
+        if (tool == null || call.jsonArgs == null) {
+            Log.w(TAG, "Tool <${call.tag}> nicht registriert oder Args fehlten")
+            return ToolCallRecord(
+                tag = call.tag,
+                args = call.jsonContent,
+                status = ToolCallStatus.SKIPPED,
+                result = "Tool nicht verfügbar",
+                startedAt = startedAt,
+                finishedAt = System.currentTimeMillis()
+            )
+        }
+
+        return try {
+            val result = tool.execute(call.jsonArgs, toolContext)
+            Log.d(TAG, "Tool <${call.tag}> OK (Länge ${result.length})")
+            ToolCallRecord(
+                tag = call.tag,
+                args = call.jsonContent,
+                status = ToolCallStatus.SUCCESS,
+                result = result,
+                startedAt = startedAt,
+                finishedAt = System.currentTimeMillis()
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Tool <${call.tag}> fehlgeschlagen", e)
+            ToolCallRecord(
+                tag = call.tag,
+                args = call.jsonContent,
+                status = ToolCallStatus.ERROR,
+                result = e.message ?: e.javaClass.simpleName,
+                startedAt = startedAt,
+                finishedAt = System.currentTimeMillis()
+            )
+        }
+    }
+
+    /**
+     * Fasst alle Daten-Tool-Ergebnisse einer Iteration zu einer sauberen Kontext-Nachricht zusammen.
+     */
+    private fun buildToolResultContext(records: List<ToolCallRecord>): String {
+        val sb = StringBuilder()
+        val dataRecords = records.filter { it.tag != "set:title" }
+        for (record in dataRecords) {
+            sb.append("[Suchergebnis <${record.tag}>]:\n")
+            if (record.status == ToolCallStatus.SUCCESS) {
+                val res = record.result.orEmpty().take(1200)
+                sb.append(res)
+            } else {
+                sb.append("Fehler (${record.status}): ${record.result}")
+            }
+            sb.append("\n\n")
+        }
+        sb.append(
+            "WICHTIGE ANWEISUNG: Beantworte die Frage des Nutzers auf Basis dieser Suchergebnisse SOFORT, kurz und präzise (maximal 2-3 Sätze). Gib direkt die gesuchte Information an."
+        )
+        return sb.toString()
+    }
+
+    private fun upsertAiMessage(session: ChatSession, msg: ChatMessage) {
+        synchronized(session.messages) {
+            val index = session.messages.indexOfFirst { it.id == msg.id }
+            if (index != -1) {
+                session.messages[index] = msg
+            } else {
+                session.messages.add(msg)
+            }
+        }
+    }
+
+    private fun sanitizeTitle(raw: String): String {
+        val noTools = ToolCallParser.removeToolCalls(raw)
+        val clean = noTools
+            .replace(Regex("""<[^>]*>"""), "")
+            .trim(' ', ',', ':', '"', '\'', '`', '-', '.', '!', '<', '>')
+            .take(40)
+        return clean.ifBlank { "Chat" }
     }
 
     private fun generateFallbackTitle(prompt: String): String {
@@ -420,6 +523,7 @@ class SendMessageUseCase @Inject constructor(
         if (title.length > 35) {
             title = title.substring(0, 35).trimEnd()
         }
-        return title.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        val formatted = title.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        return sanitizeTitle(formatted)
     }
 }

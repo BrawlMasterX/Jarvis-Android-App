@@ -5,6 +5,8 @@
 #include <thread>
 #include <chrono>
 #include <algorithm>
+#include <cstring>
+#include <cstdio>
 #include <android/log.h>
 #include <sys/stat.h>
 #include "llama.h"
@@ -20,6 +22,58 @@ static llama_model* g_model = nullptr;
 static bool file_exists(const std::string& path) {
     struct stat buffer{};
     return (stat(path.c_str(), &buffer) == 0);
+}
+
+static bool load_model_locked(const std::string& path) {
+    if (g_model != nullptr && g_current_model_path == path) {
+        return true; // Bereits geladen: echtes Noop
+    }
+    if (g_model != nullptr) {
+        llama_model_free(g_model);
+        g_model = nullptr;
+    }
+    LOGI("Lade GGUF Modell wirklich in den RAM: %s", path.c_str());
+    llama_model_params model_params = llama_model_default_params();
+    model_params.n_gpu_layers = 0; // CPU inference on Android
+    g_model = llama_model_load_from_file(path.c_str(), model_params);
+    if (g_model != nullptr) {
+        g_current_model_path = path;
+        LOGI("Modell geladen. Exakte Tensor-Groesse: %lld Bytes", (long long)llama_model_size(g_model));
+        return true;
+    }
+    g_current_model_path.clear();
+    return false;
+}
+
+// Gibt das Modell WIRKLICH aus dem RAM frei (llama_model_free).
+static void unload_model_locked() {
+    if (g_model != nullptr) {
+        LOGI("Entlade Modell wirklich aus dem RAM: %s", g_current_model_path.c_str());
+        llama_model_free(g_model);
+        g_model = nullptr;
+    }
+    g_current_model_path.clear();
+}
+
+// Liest einen numerischen Wert aus /proc/self/status (z. B. "VmRSS:  123456 kB").
+// Echte Kernel-Werte, keine Schaetzungen.
+static long read_proc_status_kb(const char* field) {
+    FILE* f = fopen("/proc/self/status", "r");
+    if (f == nullptr) return -1;
+    char line[256];
+    long value = -1;
+    const size_t field_len = strlen(field);
+    while (fgets(line, sizeof(line), f) != nullptr) {
+        if (strncmp(line, field, field_len) == 0) {
+            const char* colon = strchr(line, ':');
+            if (colon != nullptr) {
+                value = strtol(colon + 1, nullptr, 10);
+            }
+            break;
+        }
+    }
+    fclose(f);
+    return value;
 }
 
 static std::string format_chat_prompt(llama_model* model, const std::string& user_prompt) {
@@ -92,24 +146,10 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChat(
     {
         std::lock_guard<std::mutex> lock(g_model_mutex);
 
-        // Load model if not already loaded or if model path changed
-        if (g_model == nullptr || g_current_model_path != pathStr) {
-            if (g_model != nullptr) {
-                llama_model_free(g_model);
-                g_model = nullptr;
-            }
-
-            LOGI("Lade GGUF Modell von: %s", pathStr.c_str());
-            llama_model_params model_params = llama_model_default_params();
-            model_params.n_gpu_layers = 0; // CPU inference on Android
-
-            g_model = llama_model_load_from_file(pathStr.c_str(), model_params);
-            if (g_model == nullptr) {
-                LOGE("Fehler beim Laden des Modells: %s", pathStr.c_str());
-                return env->NewStringUTF("Fehler: GGUF-Modell konnte nicht geladen werden (evtl. nicht genügend RAM oder ungültiges GGUF-Format).");
-            }
-            g_current_model_path = pathStr;
-            LOGI("Modell erfolgreich geladen.");
+        // Modell synchron in den RAM laden (geteilter Helper, echter Ladevorgang)
+        if (!load_model_locked(pathStr)) {
+            LOGE("Fehler beim Laden des Modells: %s", pathStr.c_str());
+            return env->NewStringUTF("Fehler: GGUF-Modell konnte nicht geladen werden (evtl. nicht genügend RAM oder ungültiges GGUF-Format).");
         }
 
         vocab = llama_model_get_vocab(g_model);
@@ -272,25 +312,11 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
     {
         std::lock_guard<std::mutex> lock(g_model_mutex);
 
-        // Load model if not already loaded or if model path changed
-        if (g_model == nullptr || g_current_model_path != pathStr) {
-            if (g_model != nullptr) {
-                llama_model_free(g_model);
-                g_model = nullptr;
-            }
-
-            LOGI("Lade GGUF Modell von: %s", pathStr.c_str());
-            llama_model_params model_params = llama_model_default_params();
-            model_params.n_gpu_layers = 0; // CPU inference on Android
-
-            g_model = llama_model_load_from_file(pathStr.c_str(), model_params);
-            if (g_model == nullptr) {
-                LOGE("Fehler beim Laden des Modells: %s", pathStr.c_str());
-                sendError("Fehler: GGUF-Modell konnte nicht geladen werden (evtl. nicht genügend RAM oder ungültiges GGUF-Format).");
-                return;
-            }
-            g_current_model_path = pathStr;
-            LOGI("Modell erfolgreich geladen.");
+        // Modell synchron in den RAM laden (geteilter Helper, echter Ladevorgang)
+        if (!load_model_locked(pathStr)) {
+            LOGE("Fehler beim Laden des Modells: %s", pathStr.c_str());
+            sendError("Fehler: GGUF-Modell konnte nicht geladen werden (evtl. nicht genügend RAM oder ungültiges GGUF-Format).");
+            return;
         }
 
         vocab = llama_model_get_vocab(g_model);
@@ -426,4 +452,79 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
     } else {
         env->ExceptionClear();
     }
+}
+
+// =============================================================================
+// nativeGetMemoryStats: das llama.cpp-Aequivalent zu "ollama ps" - echte Werte:
+// - tensorBytes: exakte Groesse aller Modell-Tensoren in Bytes (llama_model_size)
+// - paramCount: echte Parameteranzahl (llama_model_n_params)
+// - nCtxTrain: Kontextlaenge des Modells
+// - processVmRssKb: echter residenter Prozess-RAM inkl. gemappter Modell-Datei
+// - processVmHwmKb: hoechster jemals gemessener RAM-Wert (High-Water-Mark)
+// =============================================================================
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeGetMemoryStats(
+        JNIEnv* env,
+        jobject /* this */) {
+
+    std::lock_guard<std::mutex> lock(g_model_mutex);
+
+    std::string json = "{";
+    json += "\"loaded\":" + std::string(g_model != nullptr ? "true" : "false");
+    if (g_model != nullptr) {
+        json += ",\"tensorBytes\":" + std::to_string((long long)llama_model_size(g_model));
+        json += ",\"paramCount\":" + std::to_string((long long)llama_model_n_params(g_model));
+        json += ",\"nCtxTrain\":" + std::to_string((long long)llama_model_n_ctx_train(g_model));
+        json += ",\"ftype\":" + std::to_string((int)llama_model_ftype(g_model));
+        json += ",\"nGpuLayers\":0"; // CPU inference on Android
+    }
+    json += ",\"processVmRssKb\":" + std::to_string(read_proc_status_kb("VmRSS"));
+    json += ",\"processVmHwmKb\":" + std::to_string(read_proc_status_kb("VmHWM"));
+    json += "}";
+    return env->NewStringUTF(json.c_str());
+}
+
+// =============================================================================
+// nativeEnsureModelLoaded: laedt das Modell SOFORT wirklich in den RAM,
+// unabhaengig vom ersten Chat (llama_model_load_from_file).
+// =============================================================================
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeEnsureModelLoaded(
+        JNIEnv* env,
+        jobject /* this */,
+        jstring modelPath) {
+
+    if (modelPath == nullptr) return JNI_FALSE;
+    const char* nativePath = env->GetStringUTFChars(modelPath, nullptr);
+    if (nativePath == nullptr) return JNI_FALSE;
+
+    std::string pathStr(nativePath);
+    env->ReleaseStringUTFChars(modelPath, nativePath);
+
+    if (pathStr.empty() || !file_exists(pathStr)) {
+        LOGE("nativeEnsureModelLoaded: Datei nicht gefunden: %s", pathStr.c_str());
+        return JNI_FALSE;
+    }
+
+    std::lock_guard<std::mutex> lock(g_model_mutex);
+    return load_model_locked(pathStr) ? JNI_TRUE : JNI_FALSE;
+}
+
+// =============================================================================
+// nativeUnloadModel: gibt das Modell WIRKLICH aus dem RAM frei (llama_model_free).
+// =============================================================================
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeUnloadModel(
+        JNIEnv* /*env*/, jobject /*this*/) {
+
+    std::lock_guard<std::mutex> lock(g_model_mutex);
+    unload_model_locked();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeForceUnloadModel(
+        JNIEnv* /*env*/, jclass /*clazz*/) {
+
+    std::lock_guard<std::mutex> lock(g_model_mutex);
+    unload_model_locked();
 }

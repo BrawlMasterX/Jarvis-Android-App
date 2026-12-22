@@ -9,18 +9,19 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 /**
- * Ultra-schnelles WebSearchTool: Nutzt ausschließlich DuckDuckGo-Snippets ohne Webseiten zu öffnen.
+ * Allgemeine Websuche über DuckDuckGo HTML.
+ * Bietet schnelle, präzise Suchergebnisse für beliebige Anfragen.
  */
 class WebSearchTool : Tool {
 
     private val TAG = "WebSearchTool"
 
     override val tag: String = "web:search"
-    override val description: String = "Durchsucht das Internet nach aktuellen Informationen (z.B. Wetter, Wettervorhersage, Nachrichten, aktuelle Ereignisse, Daten, Produkte, Fakten). Verwende dieses Werkzeug IMMER bei Fragen zum Wetter, aktuellen Geschehnissen oder Echtzeit-Daten."
+    override val description: String = "Durchsucht das Internet nach aktuellen Informationen (Wetter, Nachrichten, Ereignisse, Daten, Fakten)."
     override val parameters: Map<String, Any> = mapOf(
         "query" to mapOf(
             "type" to "string",
-            "description" to "Die präzise Suchanfrage für das Internet (z.B. 'Wetter Berlin morgen')"
+            "description" to "Die präzise Suchanfrage für das Internet"
         )
     )
 
@@ -49,19 +50,18 @@ class WebSearchTool : Tool {
     }
 
     private data class SearchResultItem(
-        val url: String,
         val title: String,
-        val snippet: String
+        val snippet: String,
+        val url: String
     )
 
     private fun searchDuckDuckGo(query: String, maxResults: Int = 3): String {
         val searchUrl = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode(query, "UTF-8")}"
         Log.d(TAG, "Lade DuckDuckGo Suche: $searchUrl")
 
-        // Nur 1 einzelner Request – blitzschnell und absolut aktuell!
         val doc = Jsoup.connect(searchUrl)
             .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-            .timeout(5000)
+            .timeout(4000)
             .get()
 
         val resultsElements = doc.select(".result")
@@ -73,13 +73,13 @@ class WebSearchTool : Tool {
             val snippetEl = element.select(".result__snippet").first()
 
             if (titleEl != null) {
-                val title = titleEl.text().trim()
+                val title = titleEl.text().trim().take(80)
                 val rawUrl = titleEl.attr("href")
                 val cleanUrl = extractRealUrl(rawUrl)
-                val snippet = snippetEl?.text()?.trim() ?: ""
+                val snippet = snippetEl?.text()?.trim()?.take(180) ?: ""
 
-                if (cleanUrl.isNotBlank() && cleanUrl.startsWith("http")) {
-                    items.add(SearchResultItem(url = cleanUrl, title = title, snippet = snippet))
+                if (cleanUrl.isNotBlank() && snippet.isNotBlank()) {
+                    items.add(SearchResultItem(title = title, snippet = snippet, url = cleanUrl))
                 }
             }
         }
@@ -89,11 +89,10 @@ class WebSearchTool : Tool {
         }
 
         val sb = StringBuilder()
-        sb.append("Gefundene Web-Informationen für '$query':\n\n")
+        sb.append("Web-Suchergebnisse für '$query':\n")
 
         for ((index, item) in items.withIndex()) {
-            sb.append("Auszug ${index + 1} (${item.title}):\n")
-            sb.append("${item.snippet}\n\n")
+            sb.append("${index + 1}. ${item.title}: ${item.snippet}\n")
         }
 
         return sb.toString().trim()

@@ -134,6 +134,20 @@ object ToolRegistry {
         safeLogD(TAG, "Tool registriert: <${tool.tag}>")
     }
 
+    /**
+     * Registriert einen State-Tag, der bei der Tool-Erkennung berücksichtigt werden soll.
+     */
+    fun registerStateTag(tag: String) {
+        stateTags.add(tag)
+    }
+
+    /**
+     * Entfernt einen State-Tag.
+     */
+    fun unregisterStateTag(tag: String) {
+        stateTags.remove(tag)
+    }
+
     fun getTool(tag: String): Tool? = tools[tag]
 
     fun getRegisteredTools(): List<Tool> = tools.values.toList()

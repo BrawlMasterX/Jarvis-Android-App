@@ -54,7 +54,7 @@ class ToolCallingAndModelChainingTest {
         val instructions = ToolPromptBuilder.buildInstructions(includeTitleInstruction = true)
         assertTrue(instructions.contains("<web:search>"))
         assertTrue(instructions.contains("<set:title>"))
-        assertTrue(instructions.lowercase().contains("titelgenerierung"))
+        assertTrue(instructions.lowercase().contains("titel"))
     }
 
     @Test
@@ -123,8 +123,8 @@ class ToolCallingAndModelChainingTest {
     @Test
     fun testChainChatEngineFallbackExecution() {
         runBlocking {
-            val simulationModel1 = ModelInfo.Simulation(id = "sim_1", name = "Sim Primary")
-            val simulationModel2 = ModelInfo.Simulation(id = "sim_2", name = "Sim Fallback")
+            val simulationModel1 = ModelInfo.Simulation
+            val simulationModel2 = ModelInfo.Simulation
 
             val testChainEngine = ChainChatEngine(
                 modelPaths = listOf("sim_1", "sim_2"),

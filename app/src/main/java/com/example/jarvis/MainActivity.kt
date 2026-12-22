@@ -11,10 +11,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -22,40 +18,33 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.example.jarvis.ui.components.ChatEmptyState
+import com.example.jarvis.ui.components.ChatDrawerContent
+import com.example.jarvis.ui.components.ChatMessageList
+import com.example.jarvis.ui.components.ChatTopBar
 import com.example.jarvis.ui.components.EditMessageDialog
-import com.example.jarvis.ui.components.MessageBubble
-import com.example.jarvis.ui.components.ThinkingAnimation
+import com.example.jarvis.ui.components.MessageInputBar
+import com.example.jarvis.ui.components.ModelSelectionSheet
+import com.example.jarvis.ui.components.SessionMoveFolderDialog
+import com.example.jarvis.ui.components.SessionRenameDialog
 import com.example.jarvis.ui.theme.JarvisTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -79,6 +68,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         checkNotificationPermission()
+        checkLocalNetworkPermission()
         handleIntent(intent)
         setContent {
             JarvisTheme {
@@ -105,6 +95,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Android 16/17 "Local Network Protection": Apps mit targetSdk >= 37 dürfen ohne
+     * ACCESS_LOCAL_NETWORK-Permission keine TCP-Verbindungen zu lokalen IP-Adressen
+     * (z.B. http://192.168.178.100:11434) aufbauen – die Verbindungen laufen in ein
+     * Timeout. Die Permission gehört zur Gruppe "Nearby devices" und muss zur
+     * Laufzeit angefragt werden.
+     */
+    private fun checkLocalNetworkPermission() {
+        if (Build.VERSION.SDK_INT >= 36) {
+            val permission = "android.permission.ACCESS_LOCAL_NETWORK"
+            if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissionLauncher.launch(permission)
+            }
+        }
+    }
+
     private fun handleIntent(intent: Intent) {
         intent.getStringExtra(EXTRA_SESSION_ID)?.let { sessionId ->
             intent.removeExtra(EXTRA_SESSION_ID)
@@ -120,10 +126,24 @@ fun MainScreen(
     chatViewModel: ChatViewModel = hiltViewModel(),
     sessionViewModel: SessionViewModel = hiltViewModel()
 ) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                chatViewModel.checkAndAutoLoadOnResume()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     val uiState by chatViewModel.uiState.collectAsState()
     val sessions by sessionViewModel.sessions.collectAsState()
     val currentModel by chatViewModel.currentModel.collectAsState()
     val availableModels by chatViewModel.availableModels.collectAsState()
+    val modelStatus by chatViewModel.modelStatus.collectAsState()
 
     // Ruft die reine UI-Funktion mit echten Daten auf
     MainContent(
@@ -131,6 +151,7 @@ fun MainScreen(
         sessions = sessions,
         currentModel = currentModel,
         availableModels = availableModels,
+        modelStatus = modelStatus,
         onSendMessage = { text ->
             chatViewModel.sendMessage(text) { sessionViewModel.refreshSessionList() }
         },
@@ -158,6 +179,9 @@ fun MainScreen(
         onSwitchModel = { path -> chatViewModel.switchModel(path) { sessionViewModel.refreshSessionList() } },
         onShowModelSelection = { chatViewModel.showModelSelectionSheet() },
         onDismissModelSelection = { chatViewModel.dismissModelSelectionSheet() },
+        onExtendTimer = { chatViewModel.extendModelTimer() },
+        onUnloadModel = { chatViewModel.unloadModelNow() },
+        onRefreshStatus = { chatViewModel.refreshModelStatus() },
         getFolders = { sessionViewModel.getFolders() }
     )
 }
@@ -170,6 +194,7 @@ fun MainContent(
     sessions: List<ChatSession>,
     currentModel: ModelInfo,
     availableModels: List<ModelInfo>,
+    modelStatus: ModelStatusInfo = ModelStatusInfo(),
     onSendMessage: (String) -> Unit,
     onStopGeneration: () -> Unit = {},
     onCreateNewChat: () -> Unit,
@@ -185,6 +210,9 @@ fun MainContent(
     onSwitchModel: (String) -> Unit,
     onShowModelSelection: () -> Unit,
     onDismissModelSelection: () -> Unit = {},
+    onExtendTimer: () -> Unit = {},
+    onUnloadModel: () -> Unit = {},
+    onRefreshStatus: () -> Unit = {},
     getFolders: () -> List<String>,
     drawerState: DrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 ) {
@@ -232,9 +260,8 @@ fun MainContent(
     // Auto-scroll during token streaming (word-by-word yield) when autoScrollEnabled is true
     val lastMessage = uiState.chatHistory.lastOrNull()
     val lastText = lastMessage?.text
-    val lastThought = lastMessage?.thought
 
-    LaunchedEffect(lastText, lastThought, uiState.isLoading) {
+    LaunchedEffect(lastText, uiState.isLoading) {
         if (autoScrollEnabled && (uiState.chatHistory.isNotEmpty() || uiState.isLoading)) {
             val targetIndex = if (uiState.isLoading) uiState.chatHistory.size else (uiState.chatHistory.size - 1).coerceAtLeast(0)
             isProgrammaticScroll = true
@@ -256,73 +283,27 @@ fun MainContent(
 
     // --- DIALOGS ---
     if (sessionToRename != null) {
-        AlertDialog(
-            onDismissRequest = { sessionToRename = null },
-            title = { Text("Chat umbenennen") },
-            text = {
-                OutlinedTextField(
-                    value = newTitleInput,
-                    onValueChange = { newTitleInput = it },
-                    singleLine = true,
-                    label = { Text("Neuer Titel") }
-                )
+        SessionRenameDialog(
+            newTitle = newTitleInput,
+            onNewTitleChange = { newTitleInput = it },
+            onSave = { title ->
+                sessionToRename?.let { onRenameSession(it.id, title) }
+                sessionToRename = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    sessionToRename?.let { onRenameSession(it.id, newTitleInput) }
-                    sessionToRename = null
-                }) {
-                    Text("Speichern")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { sessionToRename = null }) {
-                    Text("Abbrechen")
-                }
-            }
+            onDismiss = { sessionToRename = null }
         )
     }
 
     if (sessionToMoveFolder != null) {
-        AlertDialog(
-            onDismissRequest = { sessionToMoveFolder = null },
-            title = { Text("In Ordner verschieben") },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = newFolderInput,
-                        onValueChange = { newFolderInput = it },
-                        singleLine = true,
-                        label = { Text("Ordnername (leer für kein Ordner)") }
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    val existingFolders = getFolders()
-                    if (existingFolders.isNotEmpty()) {
-                        Text("Vorhandene Ordner:", style = MaterialTheme.typography.labelMedium)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        existingFolders.forEach { folder ->
-                            TextButton(onClick = {
-                                newFolderInput = folder
-                            }) {
-                                Text("📁 $folder")
-                            }
-                        }
-                    }
-                }
+        SessionMoveFolderDialog(
+            newFolder = newFolderInput,
+            onNewFolderChange = { newFolderInput = it },
+            getFolders = getFolders,
+            onMove = { folder ->
+                sessionToMoveFolder?.let { onMoveFolder(it.id, folder) }
+                sessionToMoveFolder = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    sessionToMoveFolder?.let { onMoveFolder(it.id, newFolderInput) }
-                    sessionToMoveFolder = null
-                }) {
-                    Text("Verschieben")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { sessionToMoveFolder = null }) {
-                    Text("Abbrechen")
-                }
-            }
+            onDismiss = { sessionToMoveFolder = null }
         )
     }
 
@@ -341,421 +322,58 @@ fun MainContent(
 
     // Professional Model Selection Sheet
     if (uiState.showModelSelectionSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { 
-                onDismissModelSelection()
-            },
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 12.dp)
-            ) {
-                Text(
-                    text = "Modell auswählen",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Wähle das aktive KI-Modell für deine Unterhaltung aus.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                uiState.modelUnreachableError?.let { errorMsg ->
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = errorMsg,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                    }
-                }
-
-                val selectableModels = availableModels.filter { !it.isSimulation }
-                if (selectableModels.isEmpty()) {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = "Keine Modelle verfügbar",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.heightIn(max = 360.dp)
-                    ) {
-                        items(selectableModels, key = { it.id }) { model ->
-                            val isSelected = currentModel.id == model.id
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.surfaceVariant,
-                                border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .clickable {
-                                        onSwitchModel(model.id)
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = model.displayName,
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                        )
-                                    }
-                                    if (isSelected) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Button(
-                    onClick = {
-                        context.startActivity(Intent(context, ModelLibraryActivity::class.java))
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Model Library öffnen")
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-        }
+        ModelSelectionSheet(
+            availableModels = availableModels,
+            currentModel = currentModel,
+            modelUnreachableError = uiState.modelUnreachableError,
+            onSwitchModel = onSwitchModel,
+            onDismissModelSelection = onDismissModelSelection,
+            context = context
+        )
     }
-
 
     // Sidebar
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(
-                modifier = Modifier
-                    .width(300.dp)
-                    .background(MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        text = "JARVIS Chats",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(
-                        onClick = {
-                            keyboardController?.hide()
-                            onCreateNewChat()
-                            scope.launch { drawerState.close() }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Neuer Chat", fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val pinnedSessions = sessions.filter { it.isPinned }
-                        val otherSessions = sessions.filter { !it.isPinned }
-                        val folders = sessions.mapNotNull { it.folder }.distinct().sorted()
-
-                        // 1. Pinned Section
-                        if (pinnedSessions.isNotEmpty()) {
-                            item {
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp)) {
-                                    Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        "Angepinnt",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                            items(pinnedSessions, key = { it.id }) { session ->
-                                DrawerSessionItem(
-                                    session = session,
-                                    isSelected = session.id == uiState.activeSession?.id,
-                                    onClick = {
-                                        keyboardController?.hide()
-                                        onLoadSession(session)
-                                        scope.launch { drawerState.close() }
-                                    },
-                                    onRename = {
-                                        newTitleInput = session.title
-                                        sessionToRename = session
-                                    },
-                                    onTogglePin = { onTogglePin(session.id) },
-                                    onMoveFolder = {
-                                        newFolderInput = session.folder ?: ""
-                                        sessionToMoveFolder = session
-                                    },
-                                    onDelete = { onDeleteSession(session.id) }
-                                )
-                            }
-                        }
-
-                        // 2. Folders Section (Collapsible with Arrow)
-                        folders.forEach { folderName ->
-                            val folderSessions = otherSessions.filter { it.folder == folderName }
-                            if (folderSessions.isNotEmpty()) {
-                                val isExpanded = expandedFolders.contains(folderName)
-                                item {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                expandedFolders = if (isExpanded) {
-                                                    expandedFolders - folderName
-                                                } else {
-                                                    expandedFolders + folderName
-                                                }
-                                            }
-                                            .padding(horizontal = 4.dp, vertical = 6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                            contentDescription = if (isExpanded) "Ordner schließen" else "Ordner öffnen",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = folderName,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                                if (isExpanded) {
-                                    items(folderSessions, key = { it.id }) { session ->
-                                        DrawerSessionItem(
-                                            session = session,
-                                            isSelected = session.id == uiState.activeSession?.id,
-                                            onClick = {
-                                                keyboardController?.hide()
-                                                onLoadSession(session)
-                                                scope.launch { drawerState.close() }
-                                            },
-                                            onRename = {
-                                                newTitleInput = session.title
-                                                sessionToRename = session
-                                            },
-                                            onTogglePin = { onTogglePin(session.id) },
-                                            onMoveFolder = {
-                                                newFolderInput = session.folder ?: ""
-                                                sessionToMoveFolder = session
-                                            },
-                                            onDelete = { onDeleteSession(session.id) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // 3. Unassigned Section
-                        val unassignedSessions = otherSessions.filter { it.folder == null }
-                        if (unassignedSessions.isNotEmpty()) {
-                            item {
-                                if (pinnedSessions.isNotEmpty() || folders.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        "Chats",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp)
-                                    )
-                                }
-                            }
-                            items(unassignedSessions, key = { it.id }) { session ->
-                                DrawerSessionItem(
-                                    session = session,
-                                    isSelected = session.id == uiState.activeSession?.id,
-                                    onClick = {
-                                        keyboardController?.hide()
-                                        onLoadSession(session)
-                                        scope.launch { drawerState.close() }
-                                    },
-                                    onRename = {
-                                        newTitleInput = session.title
-                                        sessionToRename = session
-                                    },
-                                    onTogglePin = { onTogglePin(session.id) },
-                                    onMoveFolder = {
-                                        newFolderInput = session.folder ?: ""
-                                        sessionToMoveFolder = session
-                                    },
-                                    onDelete = { onDeleteSession(session.id) }
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider()
-
-                    ListItem(
-                        headlineContent = { Text("Einstellungen") },
-                        leadingContent = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                keyboardController?.hide()
-                                val intent = Intent(context, SettingsActivity::class.java)
-                                context.startActivity(intent)
-                            }
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-            }
+            ChatDrawerContent(
+                sessions = sessions,
+                activeSessionId = uiState.activeSession?.id,
+                drawerState = drawerState,
+                scope = scope,
+                keyboardController = keyboardController,
+                context = context,
+                onNewChat = onCreateNewChat,
+                onLoadSession = onLoadSession,
+                onRenameRequest = { session ->
+                    newTitleInput = session.title
+                    sessionToRename = session
+                },
+                onTogglePin = onTogglePin,
+                onMoveFolderRequest = { session ->
+                    newFolderInput = session.folder ?: ""
+                    sessionToMoveFolder = session
+                },
+                onDeleteSession = onDeleteSession,
+                expandedFolders = expandedFolders,
+                onExpandedFoldersChange = { expandedFolders = it }
+            )
         }
     ) {
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = {
-                        val displayName = if (currentModel.isSimulation) "Simulations-Modus" else "KI: ${currentModel.displayName}"
-                        val sessionTitle = uiState.activeSession?.title?.takeIf { it.isNotBlank() } ?: "Neuer Chat"
-
-                        Column(
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = sessionTitle,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                                tonalElevation = 1.dp,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        keyboardController?.hide()
-                                        onShowModelSelection()
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (currentModel.isSimulation)
-                                                    MaterialTheme.colorScheme.secondary
-                                                else
-                                                    MaterialTheme.colorScheme.primary
-                                            )
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = displayName,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.KeyboardArrowDown,
-                                        contentDescription = "Modell auswählen",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = {
-                            keyboardController?.hide()
-                            scope.launch { drawerState.open() }
-                        }) {
-                            Icon(Icons.Default.Menu, contentDescription = "Menü", tint = MaterialTheme.colorScheme.primary)
-                        }
-                    },
-                    actions = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = {
-                                keyboardController?.hide()
-                                onCreateNewChat()
-                            }) {
-                                Icon(Icons.Default.Add, contentDescription = "Neuer Chat", tint = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    )
+                ChatTopBar(
+                    currentModel = currentModel,
+                    modelStatus = modelStatus,
+                    sessionTitle = uiState.activeSession?.title?.takeIf { it.isNotBlank() } ?: "Neuer Chat",
+                    keyboardController = keyboardController,
+                    scope = scope,
+                    drawerState = drawerState,
+                    onShowModelSelection = onShowModelSelection,
+                    onNewChat = onCreateNewChat,
+                    onExtendTimer = onExtendTimer,
+                    onUnloadModel = onUnloadModel,
+                    onRefreshStatus = onRefreshStatus
                 )
             }
         ) { paddingValues ->
@@ -767,157 +385,36 @@ fun MainContent(
                     .imePadding()
             ) {
                 // Chat message list container
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    if (uiState.chatHistory.isEmpty() && !uiState.isLoading) {
-                        ChatEmptyState()
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                            contentPadding = PaddingValues(vertical = 16.dp)
-                        ) {
-                            items(
-                                items = uiState.chatHistory,
-                                key = { it.id }
-                            ) { message ->
-                                MessageBubble(
-                                    message = message,
-                                    onCopy = {},
-                                    onEdit = { msg -> messageToEdit = msg },
-                                    onDelete = { msg -> onDeleteMessage(msg) },
-                                    onRegenerate = { msg -> onRegenerateMessage(msg) }
-                                )
-                            }
-
-                            if (uiState.isLoading) {
-                                item {
-                                    ThinkingAnimation()
-                                }
+                ChatMessageList(
+                    modifier = Modifier.weight(1f),
+                    chatHistory = uiState.chatHistory,
+                    isLoading = uiState.isLoading,
+                    listState = listState,
+                    isAtBottom = isAtBottom,
+                    onAutoScrollEnabledChange = { autoScrollEnabled = it },
+                    onScrollToBottom = {
+                        scope.launch {
+                            if (uiState.chatHistory.isNotEmpty() || uiState.isLoading) {
+                                val targetIndex = if (uiState.isLoading) uiState.chatHistory.size else (uiState.chatHistory.size - 1).coerceAtLeast(0)
+                                isProgrammaticScroll = true
+                                listState.animateScrollToItem(targetIndex, scrollOffset = 100000)
+                                isProgrammaticScroll = false
                             }
                         }
-                    }
-
-                    // Floating Scroll-To-Bottom Arrow Button
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(16.dp)
-                    ) {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = !isAtBottom,
-                            enter = fadeIn() + scaleIn(),
-                            exit = fadeOut() + scaleOut()
-                        ) {
-                            SmallFloatingActionButton(
-                                onClick = {
-                                    autoScrollEnabled = true
-                                    scope.launch {
-                                        if (uiState.chatHistory.isNotEmpty() || uiState.isLoading) {
-                                            val targetIndex = if (uiState.isLoading) uiState.chatHistory.size else (uiState.chatHistory.size - 1).coerceAtLeast(0)
-                                            isProgrammaticScroll = true
-                                            listState.animateScrollToItem(targetIndex, scrollOffset = 100000)
-                                            isProgrammaticScroll = false
-                                        }
-                                    }
-                                },
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.primary,
-                                shape = CircleShape
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.KeyboardArrowDown,
-                                    contentDescription = "Nach unten scrollen"
-                                )
-                            }
-                        }
-                    }
-                }
+                    },
+                    onEditMessage = { msg -> messageToEdit = msg },
+                    onDeleteMessage = onDeleteMessage,
+                    onRegenerateMessage = onRegenerateMessage
+                )
 
                 // Input Bar
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    Surface(
-                        tonalElevation = 4.dp,
-                        shadowElevation = 8.dp,
-                        shape = RoundedCornerShape(32.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextField(
-                                value = textInput,
-                                onValueChange = { textInput = it },
-                                placeholder = {
-                                    Text(
-                                        "Nachricht an JARVIS...",
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp, max = 150.dp),
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    disabledContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent,
-                                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface
-                                ),
-                                shape = RoundedCornerShape(24.dp)
-                            )
-
-                            IconButton(
-                                onClick = {
-                                    if (uiState.isLoading) {
-                                        onStopGeneration()
-                                    } else if (textInput.isNotBlank()) {
-                                        onSendMessage(textInput)
-                                        textInput = ""
-                                    }
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (uiState.isLoading) MaterialTheme.colorScheme.error
-                                        else if (textInput.isNotBlank()) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                                    )
-                            ) {
-                                if (uiState.isLoading) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .background(MaterialTheme.colorScheme.onError, RoundedCornerShape(3.dp))
-                                    )
-                                } else {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.Send,
-                                        contentDescription = "Senden",
-                                        tint = if (textInput.isNotBlank()) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                MessageInputBar(
+                    textInput = textInput,
+                    onTextInputChange = { textInput = it },
+                    isLoading = uiState.isLoading,
+                    onStopGeneration = onStopGeneration,
+                    onSendMessage = onSendMessage
+                )
             }
         }
     }
@@ -957,10 +454,10 @@ fun MainScreenPreview() {
                 ChatSession(id = "1", title = "Wichtiger Chat", isPinned = true),
                 ChatSession(id = "2", title = "Projekt Jarvis", folder = "Arbeit")
             ),
-            currentModel = ModelInfo.SIMULATION,
+            currentModel = ModelInfo.Simulation,
             availableModels = listOf(
-                ModelInfo.Local(id = "1", name = "Llama-3-8B", path = "/path/1", supportsThinking = true),
-                ModelInfo.Local(id = "2", name = "Mistral-7B", path = "/path/2", supportsFileUploads = true)
+                ModelInfo.Local(id = "1", name = "Llama-3-8B", path = "/path/1", sizeBytes = 4_000_000_000L),
+                ModelInfo.Local(id = "2", name = "Mistral-7B", path = "/path/2", sizeBytes = 4_000_000_000L, supportsFileUploads = true)
             ),
             onSendMessage = {},
             onCreateNewChat = {},
