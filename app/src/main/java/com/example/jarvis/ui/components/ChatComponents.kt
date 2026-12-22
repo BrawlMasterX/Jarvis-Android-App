@@ -3,6 +3,7 @@ package com.example.jarvis.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -42,6 +43,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.sp
 import com.example.jarvis.R
 import com.example.jarvis.ChatMessage
+import com.example.jarvis.tools.ThinkModeState
 
 val CopyIcon = ImageVector.Builder(
     name = "Copy",
@@ -807,3 +809,4 @@ fun ThinkingAnimation(
         )
     }
 }
+

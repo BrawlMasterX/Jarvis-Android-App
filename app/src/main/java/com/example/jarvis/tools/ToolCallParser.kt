@@ -375,6 +375,22 @@ object ToolCallParser {
     }
 
     /**
+     * Erkennt state transitions live during the stream. A state is considered
+     * committed as soon as its opening tag is complete; this avoids waiting for
+     * a closing tag or the end of the model generation.
+     */
+    fun extractStreamingStateTags(text: String): Set<String> {
+        if (!ThinkModeState.modelSupportsThinking) return emptySet()
+        val known = ThinkModeState.stateTags()
+        val found = linkedSetOf<String>()
+        for (m in OPEN_TAG_REGEX.findAll(text)) {
+            val normalized = ThinkModeState.normalizeTag(m.groupValues[1])
+            if (normalized in known) found.add(normalized)
+        }
+        return found
+    }
+
+    /**
      * Entfernt Tool-Tags aus dem Text zur sauberen Anzeige:
      * vollständige <tag>{...}</tag>-Aufrufe, verwaiste Einzel-Tags (</set:title>, <set_title>),
      * abgeschnittene Schließ-Tags (</web:search), unvollständige Aufrufe am Textende

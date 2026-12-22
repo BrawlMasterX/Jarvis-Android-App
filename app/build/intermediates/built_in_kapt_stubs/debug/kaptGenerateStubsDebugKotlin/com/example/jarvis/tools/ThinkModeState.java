@@ -11,7 +11,7 @@ package com.example.jarvis.tools;
  * - [thinkModeActive]: Der aktuell aktive State. Bleibt aktiv, bis ein anderer
  *  State-Tag ihn ändert (siehe Python-Gateway).
  */
-@kotlin.Metadata(mv = {2, 4, 0}, k = 1, xi = 48, d1 = {"\u0000@\n\u0002\u0018\u0002\n\u0002\u0010\u0000\n\u0002\b\u0003\n\u0002\u0010\u000e\n\u0000\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0000\n\u0002\u0010\u000b\n\u0002\b\u0006\n\u0002\u0010\u0002\n\u0002\b\u0002\n\u0002\u0010\"\n\u0002\b\u0006\n\u0002\u0010\u001e\n\u0002\b\u0003\b\u00c6\u0002\u0018\u00002\u00020\u0001:\u0001\u001eB\t\b\u0002\u00a2\u0006\u0004\b\u0002\u0010\u0003J\u000e\u0010\u0011\u001a\u00020\u00122\u0006\u0010\u0013\u001a\u00020\u000bJ\f\u0010\u0014\u001a\b\u0012\u0004\u0012\u00020\u00050\u0015J\u000e\u0010\u0016\u001a\u00020\u00052\u0006\u0010\u0017\u001a\u00020\u0005J\u000e\u0010\u0018\u001a\u00020\u000b2\u0006\u0010\u0019\u001a\u00020\u0005J\u0014\u0010\u001a\u001a\u00020\u000b2\f\u0010\u001b\u001a\b\u0012\u0004\u0012\u00020\u00050\u001cJ\u0006\u0010\u001d\u001a\u00020\u0005R\u000e\u0010\u0004\u001a\u00020\u0005X\u0082T\u00a2\u0006\u0002\n\u0000R*\u0010\u0006\u001a\u001e\u0012\u0004\u0012\u00020\u0005\u0012\u0004\u0012\u00020\b0\u0007j\u000e\u0012\u0004\u0012\u00020\u0005\u0012\u0004\u0012\u00020\b`\tX\u0082\u0004\u00a2\u0006\u0002\n\u0000R\u001e\u0010\f\u001a\u00020\u000b2\u0006\u0010\n\u001a\u00020\u000b@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\r\u0010\u000eR\u001e\u0010\u000f\u001a\u00020\u000b2\u0006\u0010\n\u001a\u00020\u000b@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\u0010\u0010\u000e\u00a8\u0006\u001f"}, d2 = {"Lcom/example/jarvis/tools/ThinkModeState;", "", "<init>", "()V", "TAG", "", "stateRegistry", "Ljava/util/LinkedHashMap;", "Lcom/example/jarvis/tools/ThinkModeState$StateSpec;", "Lkotlin/collections/LinkedHashMap;", "value", "", "modelSupportsThinking", "getModelSupportsThinking", "()Z", "thinkModeActive", "getThinkModeActive", "setModelSupportsThinking", "", "supports", "stateTags", "", "normalizeTag", "tag", "handleStateTag", "rawTag", "applyDetectedTags", "tags", "", "buildStateInstructions", "StateSpec", "app"})
+@kotlin.Metadata(mv = {2, 4, 0}, k = 1, xi = 48, d1 = {"\u0000R\n\u0002\u0018\u0002\n\u0002\u0010\u0000\n\u0002\b\u0003\n\u0002\u0010\u000e\n\u0000\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0000\n\u0002\u0010\u000b\n\u0002\b\u0004\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0000\n\u0002\u0018\u0002\n\u0002\b\b\n\u0002\u0010\u0002\n\u0002\b\u0002\n\u0002\u0010\"\n\u0002\b\b\n\u0002\u0010\u001e\n\u0002\b\u0004\b\u00c6\u0002\u0018\u00002\u00020\u0001:\u0002*+B\t\b\u0002\u00a2\u0006\u0004\b\u0002\u0010\u0003J\u000e\u0010\u001b\u001a\u00020\u001c2\u0006\u0010\u001d\u001a\u00020\u000bJ\f\u0010\u001e\u001a\b\u0012\u0004\u0012\u00020\u00050\u001fJ\u000e\u0010 \u001a\u00020\u00052\u0006\u0010!\u001a\u00020\u0005J\u000e\u0010\"\u001a\u00020\u000b2\u0006\u0010#\u001a\u00020\u0005J\u0018\u0010$\u001a\u00020\u001c2\u0006\u0010!\u001a\u00020\u00052\u0006\u0010%\u001a\u00020\u000bH\u0002J\u0014\u0010&\u001a\u00020\u000b2\f\u0010'\u001a\b\u0012\u0004\u0012\u00020\u00050(J\u0006\u0010)\u001a\u00020\u0005R\u000e\u0010\u0004\u001a\u00020\u0005X\u0082T\u00a2\u0006\u0002\n\u0000R*\u0010\u0006\u001a\u001e\u0012\u0004\u0012\u00020\u0005\u0012\u0004\u0012\u00020\b0\u0007j\u000e\u0012\u0004\u0012\u00020\u0005\u0012\u0004\u0012\u00020\b`\tX\u0082\u0004\u00a2\u0006\u0002\n\u0000R\u001e\u0010\f\u001a\u00020\u000b2\u0006\u0010\n\u001a\u00020\u000b@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\r\u0010\u000eR\u0014\u0010\u000f\u001a\b\u0012\u0004\u0012\u00020\u00110\u0010X\u0082\u0004\u00a2\u0006\u0002\n\u0000R\u0017\u0010\u0012\u001a\b\u0012\u0004\u0012\u00020\u00110\u0013\u00a2\u0006\b\n\u0000\u001a\u0004\b\u0014\u0010\u0015R\u001e\u0010\u0016\u001a\u00020\u00052\u0006\u0010\n\u001a\u00020\u0005@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\u0017\u0010\u0018R\u001e\u0010\u0019\u001a\u00020\u000b2\u0006\u0010\n\u001a\u00020\u000b@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\u001a\u0010\u000e\u00a8\u0006,"}, d2 = {"Lcom/example/jarvis/tools/ThinkModeState;", "", "<init>", "()V", "TAG", "", "stateRegistry", "Ljava/util/LinkedHashMap;", "Lcom/example/jarvis/tools/ThinkModeState$StateSpec;", "Lkotlin/collections/LinkedHashMap;", "value", "", "modelSupportsThinking", "getModelSupportsThinking", "()Z", "_state", "Lkotlinx/coroutines/flow/MutableStateFlow;", "Lcom/example/jarvis/tools/ThinkModeState$ThinkModeStateValue;", "state", "Lkotlinx/coroutines/flow/StateFlow;", "getState", "()Lkotlinx/coroutines/flow/StateFlow;", "activeTag", "getActiveTag", "()Ljava/lang/String;", "thinkModeActive", "getThinkModeActive", "setModelSupportsThinking", "", "supports", "stateTags", "", "normalizeTag", "tag", "handleStateTag", "rawTag", "setActiveTag", "force", "applyDetectedTags", "tags", "", "buildStateInstructions", "StateSpec", "ThinkModeStateValue", "app"})
 public final class ThinkModeState {
     @org.jetbrains.annotations.NotNull()
     private static final java.lang.String TAG = "ThinkModeState";
@@ -27,6 +27,22 @@ public final class ThinkModeState {
      */
     @kotlin.jvm.Volatile()
     private static volatile boolean modelSupportsThinking = false;
+    
+    /**
+     * Observierbarer Live-State für die UI. So kann ein State-Wechsel animiert
+     * werden, sobald das Modell den Tag tatsächlich geschrieben hat.
+     */
+    @org.jetbrains.annotations.NotNull()
+    private static final kotlinx.coroutines.flow.MutableStateFlow<com.example.jarvis.tools.ThinkModeState.ThinkModeStateValue> _state = null;
+    @org.jetbrains.annotations.NotNull()
+    private static final kotlinx.coroutines.flow.StateFlow<com.example.jarvis.tools.ThinkModeState.ThinkModeStateValue> state = null;
+    
+    /**
+     * Der aktuell aktive Denk-State als Key (für Parser und UI).
+     */
+    @kotlin.jvm.Volatile()
+    @org.jetbrains.annotations.NotNull()
+    private static volatile java.lang.String activeTag = "normal:mode";
     
     /**
      * Ob der Denk-Modus laut aktuellem State gerade aktiv ist.
@@ -45,6 +61,19 @@ public final class ThinkModeState {
      */
     public final boolean getModelSupportsThinking() {
         return false;
+    }
+    
+    @org.jetbrains.annotations.NotNull()
+    public final kotlinx.coroutines.flow.StateFlow<com.example.jarvis.tools.ThinkModeState.ThinkModeStateValue> getState() {
+        return null;
+    }
+    
+    /**
+     * Der aktuell aktive Denk-State als Key (für Parser und UI).
+     */
+    @org.jetbrains.annotations.NotNull()
+    public final java.lang.String getActiveTag() {
+        return null;
     }
     
     /**
@@ -88,6 +117,9 @@ public final class ThinkModeState {
     public final boolean handleStateTag(@org.jetbrains.annotations.NotNull()
     java.lang.String rawTag) {
         return false;
+    }
+    
+    private final void setActiveTag(java.lang.String tag, boolean force) {
     }
     
     /**
@@ -157,6 +189,59 @@ public final class ThinkModeState {
         public final com.example.jarvis.tools.ThinkModeState.StateSpec copy(@org.jetbrains.annotations.NotNull()
         java.lang.String tag, @org.jetbrains.annotations.NotNull()
         java.lang.String description, boolean activatesThinking) {
+            return null;
+        }
+        
+        @java.lang.Override()
+        public boolean equals(@org.jetbrains.annotations.Nullable()
+        java.lang.Object other) {
+            return false;
+        }
+        
+        @java.lang.Override()
+        public int hashCode() {
+            return 0;
+        }
+        
+        @java.lang.Override()
+        @org.jetbrains.annotations.NotNull()
+        public java.lang.String toString() {
+            return null;
+        }
+    }
+    
+    @kotlin.Metadata(mv = {2, 4, 0}, k = 1, xi = 48, d1 = {"\u0000 \n\u0002\u0018\u0002\n\u0002\u0010\u0000\n\u0000\n\u0002\u0010\u000e\n\u0000\n\u0002\u0010\u000b\n\u0002\b\u000b\n\u0002\u0010\b\n\u0002\b\u0002\b\u0086\b\u0018\u00002\u00020\u0001B\u0017\u0012\u0006\u0010\u0002\u001a\u00020\u0003\u0012\u0006\u0010\u0004\u001a\u00020\u0005\u00a2\u0006\u0004\b\u0006\u0010\u0007J\t\u0010\u000b\u001a\u00020\u0003H\u00c6\u0003J\t\u0010\f\u001a\u00020\u0005H\u00c6\u0003J\u001d\u0010\r\u001a\u00020\u00002\b\b\u0002\u0010\u0002\u001a\u00020\u00032\b\b\u0002\u0010\u0004\u001a\u00020\u0005H\u00c6\u0001J\u0014\u0010\u000e\u001a\u00020\u00052\b\u0010\u000f\u001a\u0004\u0018\u00010\u0001H\u00d6\u0083\u0004J\n\u0010\u0010\u001a\u00020\u0011H\u00d6\u0081\u0004J\n\u0010\u0012\u001a\u00020\u0003H\u00d6\u0081\u0004R\u0011\u0010\u0002\u001a\u00020\u0003\u00a2\u0006\b\n\u0000\u001a\u0004\b\b\u0010\tR\u0011\u0010\u0004\u001a\u00020\u0005\u00a2\u0006\b\n\u0000\u001a\u0004\b\u0004\u0010\n\u00a8\u0006\u0013"}, d2 = {"Lcom/example/jarvis/tools/ThinkModeState$ThinkModeStateValue;", "", "activeTag", "", "isActive", "", "<init>", "(Ljava/lang/String;Z)V", "getActiveTag", "()Ljava/lang/String;", "()Z", "component1", "component2", "copy", "equals", "other", "hashCode", "", "toString", "app"})
+    public static final class ThinkModeStateValue {
+        @org.jetbrains.annotations.NotNull()
+        private final java.lang.String activeTag = null;
+        private final boolean isActive = false;
+        
+        public ThinkModeStateValue(@org.jetbrains.annotations.NotNull()
+        java.lang.String activeTag, boolean isActive) {
+            super();
+        }
+        
+        @org.jetbrains.annotations.NotNull()
+        public final java.lang.String getActiveTag() {
+            return null;
+        }
+        
+        public final boolean isActive() {
+            return false;
+        }
+        
+        @org.jetbrains.annotations.NotNull()
+        public final java.lang.String component1() {
+            return null;
+        }
+        
+        public final boolean component2() {
+            return false;
+        }
+        
+        @org.jetbrains.annotations.NotNull()
+        public final com.example.jarvis.tools.ThinkModeState.ThinkModeStateValue copy(@org.jetbrains.annotations.NotNull()
+        java.lang.String activeTag, boolean isActive) {
             return null;
         }
         

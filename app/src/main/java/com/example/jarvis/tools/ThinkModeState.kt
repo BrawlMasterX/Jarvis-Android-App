@@ -1,6 +1,9 @@
 package com.example.jarvis.tools
 
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Android-Pendant zum STATE_REGISTRY im PC-Gateway (chat.py):
@@ -44,10 +47,27 @@ object ThinkModeState {
     var modelSupportsThinking: Boolean = false
         private set
 
+    /**
+     * Observierbarer Live-State für die UI. So kann ein State-Wechsel animiert
+     * werden, sobald das Modell den Tag tatsächlich geschrieben hat.
+     */
+    private val _state = MutableStateFlow(ThinkModeStateValue("normal:mode", false))
+    val state: StateFlow<ThinkModeStateValue> = _state.asStateFlow()
+
+    /** Der aktuell aktive Denk-State als Key (für Parser und UI). */
+    @Volatile
+    var activeTag: String = "normal:mode"
+        private set
+
     /** Ob der Denk-Modus laut aktuellem State gerade aktiv ist. */
     @Volatile
     var thinkModeActive: Boolean = false
         private set
+
+    data class ThinkModeStateValue(
+        val activeTag: String,
+        val isActive: Boolean
+    )
 
     /**
      * Setzt die Thinking-Capability des gerade gewählten Modells.
@@ -57,11 +77,11 @@ object ThinkModeState {
      */
     fun setModelSupportsThinking(supports: Boolean) {
         if (modelSupportsThinking != supports) {
-            Log.d(TAG, "Thinking-Capability des Modellschanged: $supports")
+            Log.d(TAG, "Thinking-Capability des Modells geändert: $supports")
         }
         modelSupportsThinking = supports
         if (!supports) {
-            thinkModeActive = false
+            setActiveTag("normal:mode", force = true)
         }
     }
 
@@ -83,11 +103,34 @@ object ThinkModeState {
     fun handleStateTag(rawTag: String): Boolean {
         if (!modelSupportsThinking) return false
         val spec = stateRegistry[normalizeTag(rawTag)] ?: return false
-        val newValue = spec.activatesThinking
-        if (thinkModeActive == newValue) return false
-        thinkModeActive = newValue
-        Log.d(TAG, "State-Tag <${spec.tag}> erkannt -> Denkmodus ${if (newValue) "AKTIV" else "INAKTIV"}")
-        return true
+        val previousTag = activeTag
+        val previousValue = thinkModeActive
+        setActiveTag(spec.tag, force = false)
+        val changed = previousTag != activeTag || previousValue != thinkModeActive
+        if (changed) {
+            Log.d(TAG, "State-Tag <${spec.tag}> erkannt -> Denkmodus ${if (thinkModeActive) "AKTIV" else "INAKTIV"}")
+        }
+        return changed
+    }
+
+    private fun setActiveTag(tag: String, force: Boolean) {
+        val spec = stateRegistry[tag] ?: return
+        val previousTag = activeTag
+        val previousValue = thinkModeActive
+        if (!force && previousTag == tag && previousValue == spec.activatesThinking) {
+            return
+        }
+
+        activeTag = tag
+        thinkModeActive = spec.activatesThinking
+        _state.value = ThinkModeStateValue(tag, spec.activatesThinking)
+
+        Log.i(
+            TAG,
+            "State-Wechsel: <$previousTag> -> <$tag> | " +
+                "Denkmodus ${if (previousValue) "AKTIV" else "INAKTIV"} -> " +
+                "${if (spec.activatesThinking) "AKTIV" else "INAKTIV"}"
+        )
     }
 
     /** Wendet mehrere erkannte State-Tags an; liefert true bei mindestens einer State-Änderung. */

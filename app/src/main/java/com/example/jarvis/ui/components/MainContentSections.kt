@@ -529,6 +529,10 @@ fun ChatMessageList(
 
                         ThinkingAnimation(label = loadingLabel)
                     }
+
+                    item {
+                        ThinkModeIndicator()
+                    }
                 }
             }
         }

@@ -185,6 +185,7 @@ class SendMessageUseCase @Inject constructor(
                 var accumulatedThinking = ""
                 val previousThinking = if (iteration > 1) aiMsg.thinkingText else null
                 var lastPersistMs = 0L
+                var stateChangeDetected = false
 
                 try {
                     modelManager.chatStream(workingContext.toList()).collect { event ->
@@ -193,6 +194,15 @@ class SendMessageUseCase @Inject constructor(
                     }
                     if (event.thinkingChunk.isNotEmpty()) {
                         accumulatedThinking += event.thinkingChunk
+                    }
+
+                    // State-Tags werden live angewendet, sobald ihr Öffnungs-Tag vollständig
+                    // gestreamt wurde. Dadurch wirkt der Wechsel sofort und kann eine neue
+                    // Iteration auslösen.
+                    val detectedStateTags = ToolCallParser.extractStreamingStateTags(accumulatedText)
+                    if (detectedStateTags.isNotEmpty() && ThinkModeState.applyDetectedTags(detectedStateTags)) {
+                        stateChangeDetected = true
+                        Log.d(TAG, "Live-State-Wechsel: $detectedStateTags -> Denkmodus ${if (ThinkModeState.thinkModeActive) "AN" else "AUS"}")
                     }
 
                     // HARD STOP (wie der PC-TagStreamParser): Sobald ein vollständiger
@@ -259,7 +269,7 @@ class SendMessageUseCase @Inject constructor(
                 // ThinkModeState dauerhaft aus (=> immer /no_think bzw. think=false).
                 val detectedStateTags = ToolCallParser.extractStateTags(accumulatedText)
                 if (detectedStateTags.isNotEmpty()) {
-                    ThinkModeState.applyDetectedTags(detectedStateTags)
+                    stateChangeDetected = ThinkModeState.applyDetectedTags(detectedStateTags) || stateChangeDetected
                     Log.d(TAG, "State-Tags erkannt: $detectedStateTags -> Denkmodus ${if (ThinkModeState.thinkModeActive) "AN" else "AUS"}")
                 }
 
@@ -273,6 +283,17 @@ class SendMessageUseCase @Inject constructor(
                 Log.d(TAG, "Gefundene Tool-Calls außerhalb von Gedankengängen: ${executableCalls.map { it.tag }}")
 
                 if (executableCalls.isEmpty()) {
+                    if (stateChangeDetected && iteration < MAX_TOOL_ITERATIONS) {
+                        Log.d(TAG, "State-Wechsel erkannt -> erneuter Modellaufruf mit aktuellem Denkmodus")
+                        workingContext.add(
+                            ChatMessage(
+                                text = "Der State-Wechsel wurde übernommen. Antworte jetzt entsprechend dem aktiven State.",
+                                isUser = true,
+                                senderName = "System"
+                            )
+                        )
+                        continue
+                    }
                     Log.d(TAG, "Keine Tool-Calls mehr -> Schleife beendet")
                     break
                 }
