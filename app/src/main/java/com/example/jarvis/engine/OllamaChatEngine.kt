@@ -2,6 +2,7 @@ package com.example.jarvis.engine
 
 import android.util.Log
 import com.example.jarvis.ChatMessage
+import com.example.jarvis.tools.ThinkModeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -28,10 +29,17 @@ class OllamaChatEngine(
     private val rawUrl: String,
     private val modelName: String? = null,
     private val apiKey: String? = null,
-    var enableThinking: Boolean = false
+    enableThinking: Boolean = false
 ) : ChatEngine {
 
     private val TAG = "OllamaChatEngine"
+
+    init {
+        // Capability des Modells an den globalen State-Handler melden (wie STATE_REGISTRY im Gateway).
+        // Nur wenn das Modell in den Einstellungen als "Thinking unterstützt" markiert ist,
+        // kann der Denk-Modus per State-Tag (<think:active>) bzw. think-Flag aktiv werden.
+        ThinkModeState.setModelSupportsThinking(enableThinking)
+    }
 
     /**
      * Überprüft präzise, ob die App in einem echten Android-Emulator ausgeführt wird.
@@ -311,17 +319,20 @@ class OllamaChatEngine(
         payload.put("model", effectiveModel)
         payload.put("stream", stream)
 
-        // Denken/Reasoning immer ausschalten: "think": false (Ollama native)
-        // Denken/Reasoning steuern über enableThinking Flag (togglebar per Modell)
+        // Denken/Reasoning wird über den globalen ThinkModeState gesteuert:
+        // Nur wenn das Modell Thinking unterstützt UND der Denk-Modus-State aktiv ist,
+        // geht "think": true. Ollama native erhält den obersten "think"-Schlüssel;
+        // OpenAI-kompatible Server bekommen "reasoning_effort" weiter unten.
+        val thinkEnabled = ThinkModeState.modelSupportsThinking && ThinkModeState.thinkModeActive
+        payload.put("think", thinkEnabled)
+
         val options = JSONObject()
-        options.put("think", enableThinking)
-        payload.put("think", enableThinking)
 
         val isOpenAiEndpoint = endpointUrl.contains("/v1/chat/completions", ignoreCase = true)
         val stops = buildStopSequences()
         if (isOpenAiEndpoint) {
             payload.put("stop", stops)
-            if (!enableThinking) {
+            if (!thinkEnabled) {
                 payload.put("reasoning_effort", "none")
             }
         } else {

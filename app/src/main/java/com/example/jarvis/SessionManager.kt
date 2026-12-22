@@ -17,12 +17,23 @@ class SessionManager(private val context: Context) {
     private val SESSIONS_FILE_NAME = "chat_sessions.json"
 
     // --- Write-Through: Jede Änderung wird sofort persistiert (kein Debounce) ---
+    // Alle öffentlichen Methoden sind @Synchronized, damit parallele Aufrufe
+    // (z. B. Streaming-Thread + UI-Thread) nicht gleichzeitig in pendingUpdates
+    // oder in die Datei schreiben.
     private val pendingUpdates = LinkedHashMap<String, ChatSession>()
+
+    // In-Memory-Cache: vermeidet bei jedem Write-Through-Update einen kompletten
+    // Disk-Read + JSON-Parse der gesamten Session-Datei.
+    @Volatile
+    private var cachedSessions: List<ChatSession>? = null
 
     /**
      * Loads all chat sessions from the internal storage.
      */
+    @Synchronized
     fun getSessions(): List<ChatSession> {
+        cachedSessions?.let { return it }
+
         val file = File(context.filesDir, SESSIONS_FILE_NAME)
         if (!file.exists()) return emptyList()
 
@@ -36,6 +47,7 @@ class SessionManager(private val context: Context) {
             }
             // Sort: Pinned first (by lastUpdated), then unpinned (by lastUpdated)
             sessions.sortedWith(compareByDescending<ChatSession> { it.isPinned }.thenByDescending { it.lastUpdated })
+                .also { cachedSessions = it }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load sessions", e)
             emptyList()
@@ -59,11 +71,14 @@ class SessionManager(private val context: Context) {
                 if (file.exists()) file.delete()
                 tmpFile.renameTo(file)
             }
+            // Cache in derselben Sortierung wie getSessions() aktualisieren.
+            cachedSessions = sessions.sortedWith(compareByDescending<ChatSession> { it.isPinned }.thenByDescending { it.lastUpdated })
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save sessions", e)
         }
     }
 
+    @Synchronized
     fun addSession(session: ChatSession) {
         flushPendingUpdates()
         val sessions = getSessions().toMutableList()
@@ -72,6 +87,7 @@ class SessionManager(private val context: Context) {
         saveSessions(sessions)
     }
 
+    @Synchronized
     fun deleteSession(sessionId: String) {
         flushPendingUpdates()
         val sessions = getSessions().toMutableList()
@@ -84,6 +100,7 @@ class SessionManager(private val context: Context) {
      * Markiert eine Session als geändert und schreibt sie SOFORT (write-through) auf den Disk.
      * Keine Verzögerung: jede Nachricht, jeder Titel, jeder Tool-Call überlebt einen Absturz.
      */
+    @Synchronized
     fun updateSession(updatedSession: ChatSession) {
         pendingUpdates[updatedSession.id] = updatedSession
         flushPendingUpdates()
@@ -111,6 +128,7 @@ class SessionManager(private val context: Context) {
         saveSessions(sessions)
     }
 
+    @Synchronized
     fun updateSessionTitle(sessionId: String, newTitle: String) {
         flushPendingUpdates()
         val sessions = getSessions().toMutableList()
@@ -122,6 +140,7 @@ class SessionManager(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun togglePinSession(sessionId: String) {
         flushPendingUpdates()
         val sessions = getSessions().toMutableList()
@@ -132,6 +151,7 @@ class SessionManager(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun moveSessionToFolder(sessionId: String, folderName: String?) {
         flushPendingUpdates()
         val sessions = getSessions().toMutableList()

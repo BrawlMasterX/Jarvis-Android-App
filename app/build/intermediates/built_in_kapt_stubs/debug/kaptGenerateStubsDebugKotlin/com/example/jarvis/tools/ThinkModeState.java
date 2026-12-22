@@ -1,0 +1,180 @@
+package com.example.jarvis.tools;
+
+/**
+ * Android-Pendant zum STATE_REGISTRY im PC-Gateway (chat.py):
+ * Inline-State-Tags, die das Modell wie Tools DIREKT in seinen Antworttext schreibt,
+ * um seinen Denk-Modus live umzuschalten (z. B. <think:active></think:active>).
+ *
+ * - [modelSupportsThinking]: Capability des aktuell gewählten Modells (aus den
+ *  Modell-Einstellungen). Ist sie false, wird IMMER /no_think bzw. think=false
+ *  gesendet und kein State-Tag wirkt.
+ * - [thinkModeActive]: Der aktuell aktive State. Bleibt aktiv, bis ein anderer
+ *  State-Tag ihn ändert (siehe Python-Gateway).
+ */
+@kotlin.Metadata(mv = {2, 4, 0}, k = 1, xi = 48, d1 = {"\u0000@\n\u0002\u0018\u0002\n\u0002\u0010\u0000\n\u0002\b\u0003\n\u0002\u0010\u000e\n\u0000\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0000\n\u0002\u0010\u000b\n\u0002\b\u0006\n\u0002\u0010\u0002\n\u0002\b\u0002\n\u0002\u0010\"\n\u0002\b\u0006\n\u0002\u0010\u001e\n\u0002\b\u0003\b\u00c6\u0002\u0018\u00002\u00020\u0001:\u0001\u001eB\t\b\u0002\u00a2\u0006\u0004\b\u0002\u0010\u0003J\u000e\u0010\u0011\u001a\u00020\u00122\u0006\u0010\u0013\u001a\u00020\u000bJ\f\u0010\u0014\u001a\b\u0012\u0004\u0012\u00020\u00050\u0015J\u000e\u0010\u0016\u001a\u00020\u00052\u0006\u0010\u0017\u001a\u00020\u0005J\u000e\u0010\u0018\u001a\u00020\u000b2\u0006\u0010\u0019\u001a\u00020\u0005J\u0014\u0010\u001a\u001a\u00020\u000b2\f\u0010\u001b\u001a\b\u0012\u0004\u0012\u00020\u00050\u001cJ\u0006\u0010\u001d\u001a\u00020\u0005R\u000e\u0010\u0004\u001a\u00020\u0005X\u0082T\u00a2\u0006\u0002\n\u0000R*\u0010\u0006\u001a\u001e\u0012\u0004\u0012\u00020\u0005\u0012\u0004\u0012\u00020\b0\u0007j\u000e\u0012\u0004\u0012\u00020\u0005\u0012\u0004\u0012\u00020\b`\tX\u0082\u0004\u00a2\u0006\u0002\n\u0000R\u001e\u0010\f\u001a\u00020\u000b2\u0006\u0010\n\u001a\u00020\u000b@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\r\u0010\u000eR\u001e\u0010\u000f\u001a\u00020\u000b2\u0006\u0010\n\u001a\u00020\u000b@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\u0010\u0010\u000e\u00a8\u0006\u001f"}, d2 = {"Lcom/example/jarvis/tools/ThinkModeState;", "", "<init>", "()V", "TAG", "", "stateRegistry", "Ljava/util/LinkedHashMap;", "Lcom/example/jarvis/tools/ThinkModeState$StateSpec;", "Lkotlin/collections/LinkedHashMap;", "value", "", "modelSupportsThinking", "getModelSupportsThinking", "()Z", "thinkModeActive", "getThinkModeActive", "setModelSupportsThinking", "", "supports", "stateTags", "", "normalizeTag", "tag", "handleStateTag", "rawTag", "applyDetectedTags", "tags", "", "buildStateInstructions", "StateSpec", "app"})
+public final class ThinkModeState {
+    @org.jetbrains.annotations.NotNull()
+    private static final java.lang.String TAG = "ThinkModeState";
+    
+    /**
+     * Registry der State-Tags — analog STATE_REGISTRY in chat.py.
+     */
+    @org.jetbrains.annotations.NotNull()
+    private static final java.util.LinkedHashMap<java.lang.String, com.example.jarvis.tools.ThinkModeState.StateSpec> stateRegistry = null;
+    
+    /**
+     * Ob das aktuell gewählte Modell Thinking unterstützt (Modell-Einstellung).
+     */
+    @kotlin.jvm.Volatile()
+    private static volatile boolean modelSupportsThinking = false;
+    
+    /**
+     * Ob der Denk-Modus laut aktuellem State gerade aktiv ist.
+     */
+    @kotlin.jvm.Volatile()
+    private static volatile boolean thinkModeActive = false;
+    @org.jetbrains.annotations.NotNull()
+    public static final com.example.jarvis.tools.ThinkModeState INSTANCE = null;
+    
+    private ThinkModeState() {
+        super();
+    }
+    
+    /**
+     * Ob das aktuell gewählte Modell Thinking unterstützt (Modell-Einstellung).
+     */
+    public final boolean getModelSupportsThinking() {
+        return false;
+    }
+    
+    /**
+     * Ob der Denk-Modus laut aktuellem State gerade aktiv ist.
+     */
+    public final boolean getThinkModeActive() {
+        return false;
+    }
+    
+    /**
+     * Setzt die Thinking-Capability des gerade gewählten Modells.
+     * Wird das Modell gewechselt, gilt für das neue Modell von vornherein
+     * "Denken aus" — es sei denn, es unterstützt Thinking und der Model
+     * schreibt selbst <think:active>.
+     */
+    public final void setModelSupportsThinking(boolean supports) {
+    }
+    
+    /**
+     * Alle registrierten State-Tag-Namen (für Prompt-Anleitung und Tag-Bereinigung).
+     */
+    @org.jetbrains.annotations.NotNull()
+    public final java.util.Set<java.lang.String> stateTags() {
+        return null;
+    }
+    
+    /**
+     * Normalisiert Namens-Varianten (think_active, think-active) auf den registrierten Tag.
+     */
+    @org.jetbrains.annotations.NotNull()
+    public final java.lang.String normalizeTag(@org.jetbrains.annotations.NotNull()
+    java.lang.String tag) {
+        return null;
+    }
+    
+    /**
+     * Wendet einen im Antworttext erkannten State-Tag an.
+     * Wirkt nur, wenn das gewählte Modell Thinking unterstützt.
+     * @return true, wenn sich der State dadurch geändert hat.
+     */
+    public final boolean handleStateTag(@org.jetbrains.annotations.NotNull()
+    java.lang.String rawTag) {
+        return false;
+    }
+    
+    /**
+     * Wendet mehrere erkannte State-Tags an; liefert true bei mindestens einer State-Änderung.
+     */
+    public final boolean applyDetectedTags(@org.jetbrains.annotations.NotNull()
+    java.util.Collection<java.lang.String> tags) {
+        return false;
+    }
+    
+    /**
+     * Baut den State-Tag-Abschnitt für den System-Prompt
+     * (Pendant zu build_instructions() im Python-Gateway).
+     * Leer, wenn das aktuelle Modell kein Thinking unterstützt.
+     */
+    @org.jetbrains.annotations.NotNull()
+    public final java.lang.String buildStateInstructions() {
+        return null;
+    }
+    
+    /**
+     * Spezifikation eines State-Tags (wie StateSpec im Python-Gateway).
+     */
+    @kotlin.Metadata(mv = {2, 4, 0}, k = 1, xi = 48, d1 = {"\u0000\"\n\u0002\u0018\u0002\n\u0002\u0010\u0000\n\u0000\n\u0002\u0010\u000e\n\u0002\b\u0002\n\u0002\u0010\u000b\n\u0002\b\u000e\n\u0002\u0010\b\n\u0002\b\u0002\b\u0086\b\u0018\u00002\u00020\u0001B\u001f\u0012\u0006\u0010\u0002\u001a\u00020\u0003\u0012\u0006\u0010\u0004\u001a\u00020\u0003\u0012\u0006\u0010\u0005\u001a\u00020\u0006\u00a2\u0006\u0004\b\u0007\u0010\bJ\t\u0010\u000e\u001a\u00020\u0003H\u00c6\u0003J\t\u0010\u000f\u001a\u00020\u0003H\u00c6\u0003J\t\u0010\u0010\u001a\u00020\u0006H\u00c6\u0003J'\u0010\u0011\u001a\u00020\u00002\b\b\u0002\u0010\u0002\u001a\u00020\u00032\b\b\u0002\u0010\u0004\u001a\u00020\u00032\b\b\u0002\u0010\u0005\u001a\u00020\u0006H\u00c6\u0001J\u0014\u0010\u0012\u001a\u00020\u00062\b\u0010\u0013\u001a\u0004\u0018\u00010\u0001H\u00d6\u0083\u0004J\n\u0010\u0014\u001a\u00020\u0015H\u00d6\u0081\u0004J\n\u0010\u0016\u001a\u00020\u0003H\u00d6\u0081\u0004R\u0011\u0010\u0002\u001a\u00020\u0003\u00a2\u0006\b\n\u0000\u001a\u0004\b\t\u0010\nR\u0011\u0010\u0004\u001a\u00020\u0003\u00a2\u0006\b\n\u0000\u001a\u0004\b\u000b\u0010\nR\u0011\u0010\u0005\u001a\u00020\u0006\u00a2\u0006\b\n\u0000\u001a\u0004\b\f\u0010\r\u00a8\u0006\u0017"}, d2 = {"Lcom/example/jarvis/tools/ThinkModeState$StateSpec;", "", "tag", "", "description", "activatesThinking", "", "<init>", "(Ljava/lang/String;Ljava/lang/String;Z)V", "getTag", "()Ljava/lang/String;", "getDescription", "getActivatesThinking", "()Z", "component1", "component2", "component3", "copy", "equals", "other", "hashCode", "", "toString", "app"})
+    public static final class StateSpec {
+        @org.jetbrains.annotations.NotNull()
+        private final java.lang.String tag = null;
+        @org.jetbrains.annotations.NotNull()
+        private final java.lang.String description = null;
+        private final boolean activatesThinking = false;
+        
+        public StateSpec(@org.jetbrains.annotations.NotNull()
+        java.lang.String tag, @org.jetbrains.annotations.NotNull()
+        java.lang.String description, boolean activatesThinking) {
+            super();
+        }
+        
+        @org.jetbrains.annotations.NotNull()
+        public final java.lang.String getTag() {
+            return null;
+        }
+        
+        @org.jetbrains.annotations.NotNull()
+        public final java.lang.String getDescription() {
+            return null;
+        }
+        
+        public final boolean getActivatesThinking() {
+            return false;
+        }
+        
+        @org.jetbrains.annotations.NotNull()
+        public final java.lang.String component1() {
+            return null;
+        }
+        
+        @org.jetbrains.annotations.NotNull()
+        public final java.lang.String component2() {
+            return null;
+        }
+        
+        public final boolean component3() {
+            return false;
+        }
+        
+        @org.jetbrains.annotations.NotNull()
+        public final com.example.jarvis.tools.ThinkModeState.StateSpec copy(@org.jetbrains.annotations.NotNull()
+        java.lang.String tag, @org.jetbrains.annotations.NotNull()
+        java.lang.String description, boolean activatesThinking) {
+            return null;
+        }
+        
+        @java.lang.Override()
+        public boolean equals(@org.jetbrains.annotations.Nullable()
+        java.lang.Object other) {
+            return false;
+        }
+        
+        @java.lang.Override()
+        public int hashCode() {
+            return 0;
+        }
+        
+        @java.lang.Override()
+        @org.jetbrains.annotations.NotNull()
+        public java.lang.String toString() {
+            return null;
+        }
+    }
+}

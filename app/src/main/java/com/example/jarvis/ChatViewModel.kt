@@ -12,9 +12,6 @@ import javax.inject.Inject
 /**
  * UI State für den Chat.
  */
-/**
- * UI State für den Chat.
- */
 data class ChatUiState(
     val activeSession: ChatSession? = null,
     val chatHistory: List<ChatMessage> = emptyList(),
@@ -82,7 +79,9 @@ class ChatViewModel @Inject constructor(
     private fun observeLoading() {
         viewModelScope.launch {
             modelManager.isLoading.collect { isLoading ->
-                if (activeGenerationJob == null || !activeGenerationJob!!.isActive) {
+                // During active generation the ViewModel drives isLoading itself.
+                val job = activeGenerationJob
+                if (job == null || !job.isActive) {
                     _uiState.update { it.copy(isLoading = isLoading) }
                 }
             }
@@ -139,8 +138,6 @@ class ChatViewModel @Inject constructor(
 
         if (currentActiveId == sessionId) {
             createNewChat()
-        } else {
-            AppState.currentActiveSessionId = _uiState.value.activeSession?.id
         }
         onSessionUpdated()
     }

@@ -15,6 +15,7 @@ import com.example.jarvis.SessionManager
 import com.example.jarvis.domain.toolcall.ToolCallRecord
 import com.example.jarvis.domain.toolcall.ToolCallStatus
 import com.example.jarvis.tools.ParsedToolCall
+import com.example.jarvis.tools.ThinkModeState
 import com.example.jarvis.tools.ToolCallParser
 import com.example.jarvis.tools.ToolContext
 import com.example.jarvis.tools.ToolPromptBuilder
@@ -141,7 +142,9 @@ class SendMessageUseCase @Inject constructor(
         // 3. Working Context für das LLM aufbauen (System-Prompt + bereinigte History)
         val toolInstructions = ToolPromptBuilder.buildInstructions(
             includeTitleInstruction = isFirstMessage,
-            enableThinking = false
+            // State-Tag-Anleitung (z. B. <think:active>) nur für Thinking-fähige Modelle,
+            // sonst gilt immer /no_think bzw. think=false.
+            enableThinking = ThinkModeState.modelSupportsThinking
         )
         val workingContext = buildWorkingContext(currentSession, toolInstructions)
 
@@ -248,6 +251,16 @@ class SendMessageUseCase @Inject constructor(
                 }
                 } catch (_: ToolCallStopSignal) {
                     Log.d(TAG, "Hard-Stop: Generierung nach vollständigem Tool-Call clientseitig beendet")
+                }
+
+                // State-Tags wie <think:active></think:active> werden — genau wie Tools —
+                // im Textverlauf gelesen (Pendant zum STATE_REGISTRY im PC-Gateway).
+                // Wirken nur, wenn das gewählte Modell Thinking unterstützt; sonst bleibt
+                // ThinkModeState dauerhaft aus (=> immer /no_think bzw. think=false).
+                val detectedStateTags = ToolCallParser.extractStateTags(accumulatedText)
+                if (detectedStateTags.isNotEmpty()) {
+                    ThinkModeState.applyDetectedTags(detectedStateTags)
+                    Log.d(TAG, "State-Tags erkannt: $detectedStateTags -> Denkmodus ${if (ThinkModeState.thinkModeActive) "AN" else "AUS"}")
                 }
 
                 // Am Ende jeder Iteration hart persistieren (write-through, ohne Verzögerung)

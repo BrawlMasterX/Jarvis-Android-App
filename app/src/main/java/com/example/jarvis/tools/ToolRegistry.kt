@@ -18,6 +18,9 @@ object ToolRegistry {
 
     init {
         discoverAndRegisterTools()
+        // State-Tags (z. B. think:active) aus ThinkModeState registrieren, damit sie
+        // wie Tools im Textverlauf erkannt und aus der Anzeige bereinigt werden.
+        ThinkModeState.stateTags().forEach { registerStateTag(it) }
     }
 
     private fun safeLogD(tag: String, msg: String) {

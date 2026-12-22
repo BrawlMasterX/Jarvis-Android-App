@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.jarvis.ToolCallingAndModelChainingTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-22T19:44:32.195Z" hostname="noah-ai-pc" time="0.009">
+  <properties/>
+  <testcase name="testSetTitleParsingAndCleaning" classname="com.example.jarvis.ToolCallingAndModelChainingTest" time="0.0"/>
+  <testcase name="testMalformedJsonTitleParsingFallback" classname="com.example.jarvis.ToolCallingAndModelChainingTest" time="0.001"/>
+  <testcase name="testDynamicCustomToolRegistration" classname="com.example.jarvis.ToolCallingAndModelChainingTest" time="0.0"/>
+  <testcase name="testToolPromptBuilder" classname="com.example.jarvis.ToolCallingAndModelChainingTest" time="0.002"/>
+  <testcase name="testChainChatEngineFallbackExecution" classname="com.example.jarvis.ToolCallingAndModelChainingTest" time="0.004"/>
+  <testcase name="testStateTagTitleUpdate" classname="com.example.jarvis.ToolCallingAndModelChainingTest" time="0.001"/>
+  <testcase name="testToolCallParser" classname="com.example.jarvis.ToolCallingAndModelChainingTest" time="0.0"/>
+  <testcase name="testToolRegistryAndDefaultTools" classname="com.example.jarvis.ToolCallingAndModelChainingTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

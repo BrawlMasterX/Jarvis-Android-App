@@ -12,6 +12,7 @@ import com.example.jarvis.engine.ChatStreamEvent
 import com.example.jarvis.engine.LlamaCppChatEngine
 import com.example.jarvis.engine.OllamaChatEngine
 import com.example.jarvis.engine.SimulatedChatEngine
+import com.example.jarvis.tools.ThinkModeState
 import com.example.jarvis.util.FileUtil
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
@@ -29,7 +30,12 @@ class ModelManager(private val context: Context) {
     private val KEY_LAST_MODEL_PATH = "last_used_model_path"
     private val KEY_ALL_MODELS = "all_model_paths"
 
+    // Die Engine-State-Felder werden aus mehreren Threads gelesen/geschrieben
+    // (Dispatchers.Default für Switching, Dispatchers.IO für Chat, UI-Thread für Status).
+    // @Volatile stellt sicher, dass Writes aller Threads sofort sichtbar sind.
+    @Volatile
     private var localModelPath: String? = null
+    @Volatile
     private var chatEngine: ChatEngine = SimulatedChatEngine()
     
     private val _isLoading = MutableStateFlow(false)
@@ -47,6 +53,7 @@ class ModelManager(private val context: Context) {
     private val managerScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var inactivityJob: Job? = null
     private var countdownJob: Job? = null
+    @Volatile
     var userManuallyUnloaded: Boolean = false
         private set
     
@@ -65,12 +72,14 @@ class ModelManager(private val context: Context) {
         val description = prefs.getString("meta_desc_$key", null)
         val supportsFileUploads = prefs.getBoolean("meta_files_$key", false)
         val supportsVision = prefs.getBoolean("meta_vision_$key", false)
+        val supportsThinking = prefs.getBoolean("meta_thinking_$key", false)
 
         return base.copy(
             customName = customName,
             description = description,
             supportsFileUploads = supportsFileUploads,
-            supportsVision = supportsVision
+            supportsVision = supportsVision,
+            supportsThinking = supportsThinking
         )
     }
 
@@ -92,6 +101,9 @@ class ModelManager(private val context: Context) {
     }
 
     private fun createEngineForModel(modelInfo: ModelInfo): ChatEngine {
+        // Thinking-Capability des gewählten Modells an den globalen State-Handler melden
+        // (Pendant zum STATE_REGISTRY im PC-Gateway). Sonst gilt immer: /no_think bzw. think=false.
+        ThinkModeState.setModelSupportsThinking(modelInfo.supportsThinking)
         return when (modelInfo) {
             is ModelInfo.Local -> LlamaCppChatEngine(modelInfo.path, enableThinking = modelInfo.supportsThinking)
             is ModelInfo.Ollama -> OllamaChatEngine(rawUrl = modelInfo.url, modelName = modelInfo.modelName, apiKey = null, enableThinking = modelInfo.supportsThinking)
@@ -107,6 +119,7 @@ class ModelManager(private val context: Context) {
         description: String?,
         supportsFileUploads: Boolean,
         supportsVision: Boolean,
+        supportsThinking: Boolean = false,
         remoteUrl: String? = null,
         remoteModelName: String? = null,
         chainPaths: List<String>? = null
@@ -121,7 +134,8 @@ class ModelManager(private val context: Context) {
                     customName = customName?.ifBlank { null },
                     description = description?.ifBlank { null },
                     supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision
+                    supportsVision = supportsVision,
+                    supportsThinking = supportsThinking
                 )
                 is ModelInfo.Ollama -> modelInfo.copy(
                     customName = customName?.ifBlank { null },
@@ -129,27 +143,31 @@ class ModelManager(private val context: Context) {
                     modelName = remoteModelName?.ifBlank { null },
                     description = description?.ifBlank { null },
                     supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision
+                    supportsVision = supportsVision,
+                    supportsThinking = supportsThinking
                 )
                 is ModelInfo.JarvisPc -> modelInfo.copy(
                     customName = customName?.ifBlank { null },
                     url = remoteUrl ?: modelInfo.url,
                     description = description?.ifBlank { null },
                     supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision
+                    supportsVision = supportsVision,
+                    supportsThinking = supportsThinking
                 )
                 is ModelInfo.Chain -> {
                     val newPaths = chainPaths ?: modelInfo.modelPaths
                     val firstModelInfo = if (newPaths.isNotEmpty()) getModelInfoForPath(newPaths.first()) else null
                     val tFiles = firstModelInfo?.supportsFileUploads ?: modelInfo.supportsFileUploads
                     val tVision = firstModelInfo?.supportsVision ?: modelInfo.supportsVision
+                    val tThinking = firstModelInfo?.supportsThinking ?: modelInfo.supportsThinking
 
                     modelInfo.copy(
                         customName = customName?.ifBlank { null },
                         description = description?.ifBlank { null },
                         modelPaths = newPaths,
                         supportsFileUploads = tFiles,
-                        supportsVision = tVision
+                        supportsVision = tVision,
+                        supportsThinking = tThinking
                     )
                 }
                 is ModelInfo.Simulation -> modelInfo
@@ -175,6 +193,7 @@ class ModelManager(private val context: Context) {
         description: String? = null,
         supportsFileUploads: Boolean = false,
         supportsVision: Boolean = false,
+        supportsThinking: Boolean = false,
         modelType: String = "ollama"
     ): Boolean = withContext(Dispatchers.IO) {
         _isLoading.value = true
@@ -199,7 +218,8 @@ class ModelManager(private val context: Context) {
                     url = cleanUrl,
                     description = description,
                     supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision
+                    supportsVision = supportsVision,
+                    supportsThinking = supportsThinking
                 )
             } else {
                 ModelInfo.Ollama(
@@ -210,7 +230,8 @@ class ModelManager(private val context: Context) {
                     modelName = remoteModelName,
                     description = description,
                     supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision
+                    supportsVision = supportsVision,
+                    supportsThinking = supportsThinking
                 )
             }
 
@@ -258,6 +279,7 @@ class ModelManager(private val context: Context) {
 
             val supportsFileUploads = firstModelInfo?.supportsFileUploads ?: false
             val supportsVision = firstModelInfo?.supportsVision ?: false
+            val supportsThinking = firstModelInfo?.supportsThinking ?: false
 
             val chainId = "chain_${System.currentTimeMillis()}"
             val key = chainId.hashCode().toString()
@@ -272,7 +294,8 @@ class ModelManager(private val context: Context) {
                 modelPaths = modelPaths,
                 description = description,
                 supportsFileUploads = supportsFileUploads,
-                supportsVision = supportsVision
+                supportsVision = supportsVision,
+                supportsThinking = supportsThinking
             )
 
             modelInfo.saveToPrefs(prefs, key)
@@ -308,6 +331,7 @@ class ModelManager(private val context: Context) {
         description: String? = null,
         supportsFileUploads: Boolean = false,
         supportsVision: Boolean = false,
+        supportsThinking: Boolean = false,
         onProgress: ((Float) -> Unit)? = null
     ): Boolean = withContext(Dispatchers.IO) {
         _isLoading.value = true
@@ -332,7 +356,8 @@ class ModelManager(private val context: Context) {
                     customName = customName,
                     description = description,
                     supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision
+                    supportsVision = supportsVision,
+                    supportsThinking = supportsThinking
                 )
 
                 val allModels = prefs.getStringSet(KEY_ALL_MODELS, emptySet())?.toMutableSet() ?: mutableSetOf()
@@ -506,7 +531,9 @@ class ModelManager(private val context: Context) {
         }
     }
 
+    @Volatile
     private var isEngineLoaded: Boolean = false
+    @Volatile
     private var unloadTargetTimeMs: Long = 0L
 
     fun getSystemMemoryUsageInfo(): String {

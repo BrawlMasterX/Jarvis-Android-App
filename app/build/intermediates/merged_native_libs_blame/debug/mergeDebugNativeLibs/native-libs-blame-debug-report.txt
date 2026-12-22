@@ -1,0 +1,12 @@
+lib/armeabi-v7a/libjarvis_native.so->Project
+lib/armeabi-v7a/libomp.so->Project
+lib/arm64-v8a/libjarvis_native.so->Project
+lib/arm64-v8a/libomp.so->Project
+lib/x86/libjarvis_native.so->Project
+lib/x86/libomp.so->Project
+lib/x86_64/libjarvis_native.so->Project
+lib/x86_64/libomp.so->Project
+lib/arm64-v8a/libandroidx.graphics.path.so->androidx.graphics:graphics-path:1.0.1
+lib/armeabi-v7a/libandroidx.graphics.path.so->androidx.graphics:graphics-path:1.0.1
+lib/x86/libandroidx.graphics.path.so->androidx.graphics:graphics-path:1.0.1
+lib/x86_64/libandroidx.graphics.path.so->androidx.graphics:graphics-path:1.0.1

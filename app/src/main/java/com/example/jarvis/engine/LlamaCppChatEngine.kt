@@ -2,6 +2,7 @@ package com.example.jarvis.engine
 
 import android.util.Log
 import com.example.jarvis.ChatMessage
+import com.example.jarvis.tools.ThinkModeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -17,16 +18,22 @@ interface TokenCallback {
 
 /**
  * Implementation of [ChatEngine] that uses llama.cpp via JNI with ChatML prompt formatting.
- * Schaltet Denken über /no_think im Prompt ab.
+ * Thinking-Verhalten: [enableThinking] ist die Capability des Modells (aus den
+ * Modell-Einstellungen). Solange das Modell kein Thinking unterstützt (oder der
+ * Denk-Modus-State inaktiv ist), wird /no_think an die letzte Nutzernachricht
+ * angehängt. Thinking-unterstützte Modelle können per State-Tag <think:active>
+ * selbst in den Denk-Modus wechseln.
  */
 class LlamaCppChatEngine(
     private val modelPath: String,
-    var enableThinking: Boolean = false
+    enableThinking: Boolean = false
 ) : ChatEngine {
     
     private val TAG = "LlamaCppChatEngine"
 
     init {
+        // Capability des Modells an den globalen State-Handler melden (wie STATE_REGISTRY im Gateway).
+        ThinkModeState.setModelSupportsThinking(enableThinking)
         Log.d(TAG, "Initializing LlamaCppChatEngine with model path: $modelPath")
         // ECHTES Vorab-Laden: Die Modell-Gewichte liegen sofort im RAM, sobald die Engine
         // existiert - nicht erst beim ersten Chat. Schlägt es fehl, faengt nativeChatStream
@@ -97,36 +104,22 @@ class LlamaCppChatEngine(
      * which Qwen, Llama, and other GGUF models natively expect for robust tool calling and role adherence.
      */
     private fun constructPrompt(messages: List<ChatMessage>): String {
-        val maxPromptChars = 80000 // Safely fits within 32k token context
-        val currentMessages = messages.toList()
-        if (currentMessages.isEmpty()) return ""
+        if (messages.isEmpty()) return ""
 
-        val totalChars = currentMessages.sumOf { it.text.length }
-        val listToProcess = if (totalChars <= maxPromptChars) {
-            currentMessages
+        // Safely fits within 32k token context.
+        val maxPromptChars = 80000
+        val listToProcess = if (messages.sumOf { it.text.length } <= maxPromptChars) {
+            messages
         } else {
-            val firstMsg = currentMessages.firstOrNull()
-            val resultList = mutableListOf<ChatMessage>()
-            if (firstMsg != null && firstMsg.isUser) {
-                resultList.add(firstMsg)
-            }
-            val remaining = currentMessages.drop(if (firstMsg != null && firstMsg.isUser) 1 else 0)
-            val recentMessages = mutableListOf<ChatMessage>()
-            var accChars = resultList.sumOf { it.text.length }
-
-            for (msg in remaining.reversed()) {
-                if (accChars + msg.text.length > maxPromptChars) break
-                recentMessages.add(0, msg)
-                accChars += msg.text.length
-            }
-            resultList.addAll(recentMessages)
-            resultList
+            truncateMessagesToBudget(messages, maxPromptChars)
         }
 
         // Reasoning-Direktive für lokale Modelle: /no_think schaltet das Denken bei
         // allen Qwen/Llama/DeepSeek-artigen Modellen in llama.cpp ab.
-        // Das Trigger-Token am Ende der letzten Nutzernachricht schaltet den Denkmonolog aus.
-        val lastUserIndex = if (!enableThinking) listToProcess.indexOfLast { it.isUser } else -1
+        // Regel: Nur wenn das Modell Thinking unterstützt UND der Denk-Modus-State
+        // aktiv ist (State-Tag <think:active> im Textverlauf), bleibt /no_think weg.
+        val thinkingActive = ThinkModeState.modelSupportsThinking && ThinkModeState.thinkModeActive
+        val lastUserIndex = if (!thinkingActive) listToProcess.indexOfLast { it.isUser } else -1
 
         val sb = StringBuilder()
         for ((idx, originalMsg) in listToProcess.withIndex()) {
@@ -144,6 +137,48 @@ class LlamaCppChatEngine(
         }
         sb.append("<|im_start|>assistant\n")
         return sb.toString()
+    }
+
+
+    /**
+     * Kürzt die Chronik auf ein Zeichen-Budget für das Kontextfenster:
+     * - Eine führende System-Nachricht (Tool-Anweisungen) bleibt ganz vorne erhalten
+     *   und wird bei Übergröße hart gekürzt, damit das Modell die Tool-Regeln nie verliert.
+     * - Die letzte Nutzernachricht (die eigentliche Frage) bleibt immer im Prompt und
+     *   wird bei Übergröße hart gekürzt — so geht die aktuelle Frage nie verloren.
+     * - Ältere Nachrichten werden von hinten ergänzt, solange sie ins Budget passen.
+     */
+    private fun truncateMessagesToBudget(messages: List<ChatMessage>, maxChars: Int): List<ChatMessage> {
+        val lastUserIdx = messages.indexOfLast { it.isUser }
+
+        // Führende System-Nachricht (Tool-Anweisungen) vorne halten.
+        val head = messages.firstOrNull()
+            ?.takeIf { !it.isUser && it.senderName == "System" }
+            ?.let { first -> if (first.text.length > maxChars) first.copy(text = first.text.take(maxChars)) else first }
+
+        val tail = ArrayDeque<ChatMessage>()
+        var accChars = head?.text?.length?.toLong() ?: 0L
+        var i = messages.lastIndex
+        while (i >= 0) {
+            // Index 0 wurde bereits als head übernommen (falls vorhanden) — nicht doppelt aufnehmen.
+            if (i == 0 && head != null) break
+            // Nur die letzte Nutzernachricht darf das Budget im Notfall sprengen.
+            if (i != lastUserIdx && accChars + messages[i].text.length > maxChars) break
+            val msg = messages[i]
+            val effective = if (msg.text.length > maxChars && i == lastUserIdx) {
+                msg.copy(text = msg.text.takeLast(maxChars))
+            } else {
+                msg
+            }
+            tail.addFirst(effective)
+            accChars += effective.text.length
+            i--
+        }
+
+        return buildList {
+            head?.let { add(it) }
+            addAll(tail)
+        }
     }
 
     private external fun nativeChat(modelPath: String, prompt: String): String

@@ -1,0 +1,879 @@
+package com.example.jarvis.ui.components
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.jarvis.ChatMessage
+import com.example.jarvis.ChatSession
+import com.example.jarvis.DrawerSessionItem
+import com.example.jarvis.ModelEngineState
+import com.example.jarvis.ModelInfo
+import com.example.jarvis.ModelLibraryActivity
+import com.example.jarvis.ModelStatusInfo
+import com.example.jarvis.SettingsActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * Der komplette drawerContent-Block des ModalNavigationDrawers:
+ * Spalten-Layout mit "JARVIS Chats"-Titel, Neuer-Chat-Button, LazyColumn mit
+ * pinned/folders/unassigned Sections und Einstellungen-ListItem.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatDrawerContent(
+    sessions: List<ChatSession>,
+    activeSessionId: String?,
+    drawerState: DrawerState,
+    scope: CoroutineScope,
+    keyboardController: SoftwareKeyboardController?,
+    context: Context,
+    onNewChat: () -> Unit,
+    onLoadSession: (ChatSession) -> Unit,
+    onRenameRequest: (ChatSession) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onMoveFolderRequest: (ChatSession) -> Unit,
+    onDeleteSession: (String) -> Unit,
+    expandedFolders: Set<String>,
+    onExpandedFoldersChange: (Set<String>) -> Unit
+) {
+    ModalDrawerSheet(
+        modifier = Modifier
+            .width(300.dp)
+            .background(MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(16.dp)
+        ) {
+            Text(
+                text = "JARVIS Chats",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(
+                onClick = {
+                    keyboardController?.hide()
+                    onNewChat()
+                    scope.launch { drawerState.close() }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Neuer Chat", fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val pinnedSessions = sessions.filter { it.isPinned }
+                val otherSessions = sessions.filter { !it.isPinned }
+                val folders = sessions.mapNotNull { it.folder }.distinct().sorted()
+
+                // 1. Pinned Section
+                if (pinnedSessions.isNotEmpty()) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp)) {
+                            Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "Angepinnt",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    items(pinnedSessions, key = { it.id }) { session ->
+                        DrawerSessionItem(
+                            session = session,
+                            isSelected = session.id == activeSessionId,
+                            onClick = {
+                                keyboardController?.hide()
+                                onLoadSession(session)
+                                scope.launch { drawerState.close() }
+                            },
+                            onRename = {
+                                onRenameRequest(session)
+                            },
+                            onTogglePin = { onTogglePin(session.id) },
+                            onMoveFolder = {
+                                onMoveFolderRequest(session)
+                            },
+                            onDelete = { onDeleteSession(session.id) }
+                        )
+                    }
+                }
+
+                // 2. Folders Section (Collapsible with Arrow)
+                folders.forEach { folderName ->
+                    val folderSessions = otherSessions.filter { it.folder == folderName }
+                    if (folderSessions.isNotEmpty()) {
+                        val isExpanded = expandedFolders.contains(folderName)
+                        item {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onExpandedFoldersChange(if (isExpanded) {
+                                            expandedFolders - folderName
+                                        } else {
+                                            expandedFolders + folderName
+                                        })
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                    contentDescription = if (isExpanded) "Ordner schließen" else "Ordner öffnen",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = folderName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (isExpanded) {
+                            items(folderSessions, key = { it.id }) { session ->
+                                DrawerSessionItem(
+                                    session = session,
+                                    isSelected = session.id == activeSessionId,
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        onLoadSession(session)
+                                        scope.launch { drawerState.close() }
+                                    },
+                                    onRename = {
+                                        onRenameRequest(session)
+                                    },
+                                    onTogglePin = { onTogglePin(session.id) },
+                                    onMoveFolder = {
+                                        onMoveFolderRequest(session)
+                                    },
+                                    onDelete = { onDeleteSession(session.id) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3. Unassigned Section
+                val unassignedSessions = otherSessions.filter { it.folder == null }
+                if (unassignedSessions.isNotEmpty()) {
+                    item {
+                        if (pinnedSessions.isNotEmpty() || folders.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "Chats",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp)
+                            )
+                        }
+                    }
+                    items(unassignedSessions, key = { it.id }) { session ->
+                        DrawerSessionItem(
+                            session = session,
+                            isSelected = session.id == activeSessionId,
+                            onClick = {
+                                keyboardController?.hide()
+                                onLoadSession(session)
+                                scope.launch { drawerState.close() }
+                            },
+                            onRename = {
+                                onRenameRequest(session)
+                            },
+                            onTogglePin = { onTogglePin(session.id) },
+                            onMoveFolder = {
+                                onMoveFolderRequest(session)
+                            },
+                            onDelete = { onDeleteSession(session.id) }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            ListItem(
+                headlineContent = { Text("Einstellungen") },
+                leadingContent = { Icon(Icons.Default.Settings, contentDescription = null) },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        keyboardController?.hide()
+                        val intent = Intent(context, SettingsActivity::class.java)
+                        context.startActivity(intent)
+                    }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+/**
+ * Der topBar-Block des Scaffolds: Session-Titel, Modell-Chip mit Status-Punkt,
+ * Live-Countdown und Detail-Dialog bei Klick.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatTopBar(
+    currentModel: ModelInfo,
+    modelStatus: ModelStatusInfo,
+    sessionTitle: String,
+    keyboardController: SoftwareKeyboardController?,
+    scope: CoroutineScope,
+    drawerState: DrawerState,
+    onShowModelSelection: () -> Unit,
+    onNewChat: () -> Unit,
+    onExtendTimer: () -> Unit = {},
+    onUnloadModel: () -> Unit = {},
+    onRefreshStatus: () -> Unit = {}
+) {
+    var showStatusDialog by remember { mutableStateOf(false) }
+
+    val statusDotColor = when (modelStatus.state) {
+        ModelEngineState.LOADED -> Color(0xFF4CAF50)
+        ModelEngineState.LOADING -> Color(0xFFFFC107)
+        ModelEngineState.REMOTE -> Color(0xFF2196F3)
+        ModelEngineState.UNLOADED -> Color(0xFF9E9E9E)
+        ModelEngineState.SIMULATION -> Color(0xFF9C27B0)
+    }
+
+    val displayName = if (currentModel.isSimulation) "Simulations-Modus" else "KI: ${currentModel.displayName}"
+    val remainingFormatted = modelStatus.formattedRemainingTime
+
+    TopAppBar(
+        title = {
+            Column(
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = sessionTitle,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            keyboardController?.hide()
+                            onRefreshStatus()
+                            showStatusDialog = true
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(statusDotColor)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = displayName,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (modelStatus.state == ModelEngineState.LOADED && remainingFormatted.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "($remainingFormatted)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Modell & Status",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        },
+        navigationIcon = {
+            IconButton(onClick = {
+                keyboardController?.hide()
+                scope.launch { drawerState.open() }
+            }) {
+                Icon(Icons.Default.Menu, contentDescription = "Menü", tint = MaterialTheme.colorScheme.primary)
+            }
+        },
+        actions = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = {
+                    keyboardController?.hide()
+                    onNewChat()
+                }) {
+                    Icon(Icons.Default.Add, contentDescription = "Neuer Chat", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    )
+
+    if (showStatusDialog) {
+        AlertDialog(
+            onDismissRequest = { showStatusDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Modell- & Speicherstatus",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Aktuelles Modell: ${currentModel.displayName}",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+
+                    val statusText = when (modelStatus.state) {
+                        ModelEngineState.LOADED -> "🟢 Aktiv im RAM/VRAM geladen (Bereit)"
+                        ModelEngineState.LOADING -> "🟡 Wird in den Speicher geladen..."
+                        ModelEngineState.REMOTE -> "🌐 Remote-Server verbunden (Ollama / PC)"
+                        ModelEngineState.UNLOADED -> "⚪ Nicht im RAM (wird bei nächster Nachricht automatisch geladen)"
+                        ModelEngineState.SIMULATION -> "⚡ Simulations-Modus aktiv"
+                    }
+                    Text(text = statusText, fontSize = 13.sp)
+
+                    if (modelStatus.systemMemoryInfo.isNotBlank()) {
+                        Text(
+                            text = modelStatus.systemMemoryInfo,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (modelStatus.state == ModelEngineState.LOADED && remainingFormatted.isNotBlank()) {
+                        Text(
+                            text = "⏱ Inaktivitäts-Timer: Auto-Unload in $remainingFormatted Min",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showStatusDialog = false
+                    onShowModelSelection()
+                }) {
+                    Text("🔄 Modell wechseln")
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (modelStatus.state == ModelEngineState.LOADED) {
+                        TextButton(onClick = {
+                            onExtendTimer()
+                        }) {
+                            Text("⏱ +5 Min")
+                        }
+                        TextButton(onClick = {
+                            onUnloadModel()
+                            showStatusDialog = false
+                        }) {
+                            Text("🗑 RAM leeren")
+                        }
+                    }
+                    TextButton(onClick = { showStatusDialog = false }) {
+                        Text("Schließen")
+                    }
+                }
+            }
+        )
+    }
+}
+
+/**
+ * Der Box-Block mit ChatEmptyState/LazyColumn/MessageBubble plus dem
+ * Floating Scroll-to-Bottom FAB.
+ */
+@Composable
+fun ChatMessageList(
+    modifier: Modifier,
+    chatHistory: List<ChatMessage>,
+    isLoading: Boolean,
+    listState: LazyListState,
+    isAtBottom: Boolean,
+    onAutoScrollEnabledChange: (Boolean) -> Unit,
+    onScrollToBottom: () -> Unit,
+    onEditMessage: (ChatMessage) -> Unit,
+    onDeleteMessage: (ChatMessage) -> Unit,
+    onRegenerateMessage: (ChatMessage) -> Unit
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+    ) {
+        if (chatHistory.isEmpty() && !isLoading) {
+            ChatEmptyState()
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(vertical = 16.dp)
+            ) {
+                items(
+                    items = chatHistory,
+                    key = { it.id }
+                ) { message ->
+                    MessageBubble(
+                        message = message,
+                        onCopy = {},
+                        onEdit = { msg -> onEditMessage(msg) },
+                        onDelete = { msg -> onDeleteMessage(msg) },
+                        onRegenerate = { msg -> onRegenerateMessage(msg) }
+                    )
+                }
+
+                if (isLoading) {
+                    item {
+                        val lastAiMsg = chatHistory.lastOrNull { !it.isUser }
+                        val isLastMsgUser = chatHistory.lastOrNull()?.isUser == true
+
+                        val loadingLabel = when {
+                            isLastMsgUser || lastAiMsg == null -> "JARVIS wird geladen..."
+                            lastAiMsg.toolCalls.any { it.status == com.example.jarvis.domain.toolcall.ToolCallStatus.RUNNING } -> "Werkzeug wird ausgeführt..."
+                            else -> "JARVIS schreibt..."
+                        }
+
+                        ThinkingAnimation(label = loadingLabel)
+                    }
+                }
+            }
+        }
+
+        // Floating Scroll-To-Bottom Arrow Button
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+        ) {
+            AnimatedVisibility(
+                visible = !isAtBottom,
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut()
+            ) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        onAutoScrollEnabledChange(true)
+                        onScrollToBottom()
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    shape = CircleShape
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowDown,
+                        contentDescription = "Nach unten scrollen"
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Der Input-Bottom-Block: TextInput-Zeile mit Sende-/Stop-Button.
+ */
+@Composable
+fun MessageInputBar(
+    textInput: String,
+    onTextInputChange: (String) -> Unit,
+    isLoading: Boolean,
+    onStopGeneration: () -> Unit,
+    onSendMessage: (String) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Surface(
+            tonalElevation = 4.dp,
+            shadowElevation = 8.dp,
+            shape = RoundedCornerShape(32.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextField(
+                    value = textInput,
+                    onValueChange = { onTextInputChange(it) },
+                    placeholder = {
+                        Text(
+                            "Nachricht an JARVIS...",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp, max = 150.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    shape = RoundedCornerShape(24.dp)
+                )
+
+                IconButton(
+                    onClick = {
+                        if (isLoading) {
+                            onStopGeneration()
+                        } else if (textInput.isNotBlank()) {
+                            onSendMessage(textInput)
+                            onTextInputChange("")
+                        }
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isLoading) MaterialTheme.colorScheme.error
+                            else if (textInput.isNotBlank()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                        )
+                ) {
+                    if (isLoading) {
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .background(MaterialTheme.colorScheme.onError, RoundedCornerShape(3.dp))
+                        )
+                    } else {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Senden",
+                            tint = if (textInput.isNotBlank()) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Der ModalBottomSheet-Block zur Modellauswahl.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ModelSelectionSheet(
+    availableModels: List<ModelInfo>,
+    currentModel: ModelInfo,
+    modelUnreachableError: String?,
+    onSwitchModel: (String) -> Unit,
+    onDismissModelSelection: () -> Unit,
+    context: Context
+) {
+    ModalBottomSheet(
+        onDismissRequest = {
+            onDismissModelSelection()
+        },
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 12.dp)
+        ) {
+            Text(
+                text = "Modell auswählen",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Wähle das aktive KI-Modell für deine Unterhaltung aus.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            modelUnreachableError?.let { errorMsg ->
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = errorMsg,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+
+            val selectableModels = availableModels.filter { !it.isSimulation }
+            if (selectableModels.isEmpty()) {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Keine Modelle verfügbar",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.heightIn(max = 360.dp)
+                ) {
+                    items(selectableModels, key = { it.id }) { model ->
+                        val isSelected = currentModel.id == model.id
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f) else MaterialTheme.colorScheme.surfaceVariant,
+                            border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable {
+                                    onSwitchModel(model.id)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = model.displayName,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Button(
+                onClick = {
+                    context.startActivity(Intent(context, ModelLibraryActivity::class.java))
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Model Library öffnen")
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+/**
+ * AlertDialog zum Umbenennen eines Chats.
+ */
+@Composable
+fun SessionRenameDialog(
+    newTitle: String,
+    onNewTitleChange: (String) -> Unit,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { onDismiss() },
+        title = { Text("Chat umbenennen") },
+        text = {
+            OutlinedTextField(
+                value = newTitle,
+                onValueChange = { onNewTitleChange(it) },
+                singleLine = true,
+                label = { Text("Neuer Titel") }
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(newTitle)
+            }) {
+                Text("Speichern")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onDismiss() }) {
+                Text("Abbrechen")
+            }
+        }
+    )
+}
+
+/**
+ * AlertDialog zum Verschieben eines Chats in einen Ordner.
+ */
+@Composable
+fun SessionMoveFolderDialog(
+    newFolder: String,
+    onNewFolderChange: (String) -> Unit,
+    getFolders: () -> List<String>,
+    onMove: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { onDismiss() },
+        title = { Text("In Ordner verschieben") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = newFolder,
+                    onValueChange = { onNewFolderChange(it) },
+                    singleLine = true,
+                    label = { Text("Ordnername (leer für kein Ordner)") }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                val existingFolders = getFolders()
+                if (existingFolders.isNotEmpty()) {
+                    Text("Vorhandene Ordner:", style = MaterialTheme.typography.labelMedium)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    existingFolders.forEach { folder ->
+                        TextButton(onClick = {
+                            onNewFolderChange(folder)
+                        }) {
+                            Text("📁 $folder")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onMove(newFolder)
+            }) {
+                Text("Verschieben")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onDismiss() }) {
+                Text("Abbrechen")
+            }
+        }
+    )
+}

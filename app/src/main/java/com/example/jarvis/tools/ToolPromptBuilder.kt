@@ -6,12 +6,19 @@ package com.example.jarvis.tools
  */
 object ToolPromptBuilder {
 
+    /**
+     * @param enableThinking Ob das aktuell gewählte Modell Thinking unterstützt.
+     *        Nur dann wird der STATE-TAG-Abschnitt (z. B. <think:active>) in den
+     *        System-Prompt aufgenommen — analog build_instructions() im PC-Gateway.
+     */
     fun buildInstructions(
         includeTitleInstruction: Boolean = false,
-        @Suppress("UNUSED_PARAMETER") enableThinking: Boolean = false
+        enableThinking: Boolean = false
     ): String {
         val tools = ToolRegistry.getRegisteredTools()
-        if (tools.isEmpty() && !includeTitleInstruction) return ""
+        // State-Tag-Anleitung (Denk-Modus-Steuerung) nur bei Thinking-fähigen Modellen.
+        val stateInstructions = if (enableThinking) ThinkModeState.buildStateInstructions() else ""
+        if (tools.isEmpty() && !includeTitleInstruction && stateInstructions.isEmpty()) return ""
 
         val sb = StringBuilder()
         sb.append("\n\n---\nWERKZEUGE:\n")
@@ -32,6 +39,9 @@ object ToolPromptBuilder {
         if (includeTitleInstruction) {
             sb.append("5. Setze ganz am Ende der finalen Antwort den Chat-Titel: <set:title>{\"title\":\"Dein Titel\"}</set:title>\n")
         }
+
+        // State-Tag-Anleitung (Denk-Modus-Steuerung) nur bei Thinking-fähigen Modellen.
+        sb.append(stateInstructions)
 
         return sb.toString()
     }

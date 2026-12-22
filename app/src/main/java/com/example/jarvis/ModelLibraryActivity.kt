@@ -52,6 +52,7 @@ class ModelLibraryActivity : ComponentActivity() {
     private var pendingImportDesc: String? = null
     private var pendingImportFiles: Boolean = false
     private var pendingImportVision: Boolean = false
+    private var pendingImportThinking: Boolean = false
 
     private val importProgressState = mutableFloatStateOf(-1f)
     private val isImportingState = mutableStateOf(false)
@@ -74,6 +75,7 @@ class ModelLibraryActivity : ComponentActivity() {
                             description = pendingImportDesc,
                             supportsFileUploads = pendingImportFiles,
                             supportsVision = pendingImportVision,
+                            supportsThinking = pendingImportThinking,
                             onProgress = { progress ->
                                 importProgressState.floatValue = progress
                             }
@@ -109,11 +111,12 @@ class ModelLibraryActivity : ComponentActivity() {
                     ModelLibraryScreen(
                         availableModels = availableModels,
                         currentModel = currentModel,
-                        onRequestFileSelection = { name, desc, files, vision ->
+                        onRequestFileSelection = { name, desc, files, vision, thinking ->
                             pendingImportName = name
                             pendingImportDesc = desc
                             pendingImportFiles = files
                             pendingImportVision = vision
+                            pendingImportThinking = thinking
 
                             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                                 type = "*/*"
@@ -121,7 +124,7 @@ class ModelLibraryActivity : ComponentActivity() {
                             }
                             fileSelector.launch(intent)
                         },
-                        onSaveRemoteModel = { url, remoteModelName, customName, desc, files, vision, modelType ->
+                        onSaveRemoteModel = { url, remoteModelName, customName, desc, files, vision, thinking, modelType ->
                             lifecycleScope.launch {
                                 val success = modelManager.saveRemoteModel(
                                     url = url,
@@ -131,6 +134,7 @@ class ModelLibraryActivity : ComponentActivity() {
                                     description = desc,
                                     supportsFileUploads = files,
                                     supportsVision = vision,
+                                    supportsThinking = thinking,
                                     modelType = modelType
                                 )
                                 if (success) {
@@ -146,8 +150,8 @@ class ModelLibraryActivity : ComponentActivity() {
                             modelManager.removeModel(modelInfo.id)
                             Toast.makeText(this@ModelLibraryActivity, "Gelöscht", Toast.LENGTH_SHORT).show()
                         },
-                        onUpdateModelMetadata = { path, name, desc, files, vision, remoteUrl, remoteModelName, chainPaths ->
-                            modelManager.updateModelMetadata(path, name, desc, files, vision, remoteUrl, remoteModelName, chainPaths)
+                        onUpdateModelMetadata = { path, name, desc, files, vision, thinking, remoteUrl, remoteModelName, chainPaths ->
+                            modelManager.updateModelMetadata(path, name, desc, files, vision, thinking, remoteUrl, remoteModelName, chainPaths)
                             Toast.makeText(this@ModelLibraryActivity, "Modell aktualisiert", Toast.LENGTH_SHORT).show()
                         },
                         onSelectModel = { modelInfo ->
@@ -205,11 +209,11 @@ class ModelLibraryActivity : ComponentActivity() {
 fun ModelLibraryScreen(
     availableModels: List<ModelInfo>,
     currentModel: ModelInfo,
-    onRequestFileSelection: (String?, String?, Boolean, Boolean) -> Unit,
-    onSaveRemoteModel: (url: String, remoteModelName: String?, customName: String?, description: String?, files: Boolean, vision: Boolean, modelType: String) -> Unit,
+    onRequestFileSelection: (String?, String?, Boolean, Boolean, Boolean) -> Unit,
+    onSaveRemoteModel: (url: String, remoteModelName: String?, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean, modelType: String) -> Unit,
     onSaveChainModel: (List<String>, String?, String?) -> Unit,
     onDeleteModel: (ModelInfo) -> Unit,
-    onUpdateModelMetadata: (path: String, customName: String?, description: String?, files: Boolean, vision: Boolean, remoteUrl: String?, remoteModelName: String?, chainPaths: List<String>?) -> Unit,
+    onUpdateModelMetadata: (path: String, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean, remoteUrl: String?, remoteModelName: String?, chainPaths: List<String>?) -> Unit,
     onSelectModel: (ModelInfo) -> Unit,
     onBackClick: () -> Unit
 ) {
@@ -440,13 +444,14 @@ fun ModelLibraryScreen(
                         modelToEdit = null
                         modelToDelete = toDelete
                     },
-                    onSave = { customName, desc, files, vision, remoteUrl, remoteModelName, chainPaths ->
+                    onSave = { customName, desc, files, vision, thinking, remoteUrl, remoteModelName, chainPaths ->
                         onUpdateModelMetadata(
                             modelToEdit!!.id,
                             customName,
                             desc,
                             files,
                             vision,
+                            thinking,
                             remoteUrl,
                             remoteModelName,
                             chainPaths
@@ -461,13 +466,13 @@ fun ModelLibraryScreen(
                 AddModelBottomSheet(
                     savedModels = availableModels,
                     onDismiss = { showAddModelSheet = false },
-                    onImportClick = { name, desc, files, vision ->
+                    onImportClick = { name, desc, files, vision, thinking ->
                         showAddModelSheet = false
-                        onRequestFileSelection(name, desc, files, vision)
+                        onRequestFileSelection(name, desc, files, vision, thinking)
                     },
-                    onSaveRemoteClick = { url, remoteModelName, customName, desc, files, vision, modelType ->
+                    onSaveRemoteClick = { url, remoteModelName, customName, desc, files, vision, thinking, modelType ->
                         showAddModelSheet = false
-                        onSaveRemoteModel(url, remoteModelName, customName, desc, files, vision, modelType)
+                        onSaveRemoteModel(url, remoteModelName, customName, desc, files, vision, thinking, modelType)
                     },
                     onSaveChainClick = { modelPaths, customName, desc ->
                         showAddModelSheet = false
@@ -528,6 +533,7 @@ fun EditModelBottomSheet(
         description: String?,
         files: Boolean,
         vision: Boolean,
+        thinking: Boolean,
         remoteUrl: String?,
         remoteModelName: String?,
         chainPaths: List<String>?
@@ -537,6 +543,7 @@ fun EditModelBottomSheet(
     var descriptionInput by remember { mutableStateOf(model.description ?: "") }
     var supportsFileUploads by remember { mutableStateOf(model.supportsFileUploads) }
     var supportsVision by remember { mutableStateOf(model.supportsVision) }
+    var supportsThinking by remember { mutableStateOf(model.supportsThinking) }
 
     var chainPathsInput by remember { mutableStateOf(if (model is ModelInfo.Chain) model.modelPaths else emptyList()) }
 
@@ -699,6 +706,15 @@ fun EditModelBottomSheet(
                     checked = supportsVision,
                     onCheckedChange = { supportsVision = it }
                 )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                SwitchRow(
+                    title = "🧠 Thinking / Denk-Modus",
+                    subtitle = "Modell unterstützt Denken und kann per <think:active> in den Denk-Modus wechseln",
+                    checked = supportsThinking,
+                    onCheckedChange = { supportsThinking = it }
+                )
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -731,6 +747,7 @@ fun EditModelBottomSheet(
                                 descriptionInput.ifBlank { null },
                                 supportsFileUploads,
                                 supportsVision,
+                                supportsThinking,
                                 if (model.isRemote) remoteUrlInput.ifBlank { null } else null,
                                 if (model is ModelInfo.Ollama) remoteModelNameInput.ifBlank { null } else null,
                                 if (isChainModel) chainPathsInput else null
@@ -753,8 +770,8 @@ fun EditModelBottomSheet(
 fun AddModelBottomSheet(
     savedModels: List<ModelInfo>,
     onDismiss: () -> Unit,
-    onImportClick: (name: String?, description: String?, files: Boolean, vision: Boolean) -> Unit,
-    onSaveRemoteClick: (url: String, remoteModelName: String?, customName: String?, description: String?, files: Boolean, vision: Boolean, modelType: String) -> Unit,
+    onImportClick: (name: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean) -> Unit,
+    onSaveRemoteClick: (url: String, remoteModelName: String?, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean, modelType: String) -> Unit,
     onSaveChainClick: (modelPaths: List<String>, customName: String?, description: String?) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Lokal, 1 = Ollama, 2 = Jarvis PC, 3 = Kette
@@ -763,6 +780,7 @@ fun AddModelBottomSheet(
     var descInput by remember { mutableStateOf("") }
     var supportsFileUploads by remember { mutableStateOf(false) }
     var supportsVision by remember { mutableStateOf(false) }
+    var supportsThinking by remember { mutableStateOf(false) }
 
     var urlInput by remember { mutableStateOf("") }
     var remoteModelInput by remember { mutableStateOf("") }
@@ -822,9 +840,11 @@ fun AddModelBottomSheet(
                     SwitchRow(title = "📁 Datei-Uploads", subtitle = "Verarbeitet Dateien", checked = supportsFileUploads, onCheckedChange = { supportsFileUploads = it })
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchRow(title = "👁️ Vision", subtitle = "Bilderkennung", checked = supportsVision, onCheckedChange = { supportsVision = it })
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SwitchRow(title = "🧠 Thinking", subtitle = "Modell kann denken (State-Tag <think:active>)", checked = supportsThinking, onCheckedChange = { supportsThinking = it })
                     Spacer(modifier = Modifier.height(24.dp))
                     Button(
-                        onClick = { onImportClick(nameInput.ifBlank { null }, descInput.ifBlank { null }, supportsFileUploads, supportsVision) },
+                        onClick = { onImportClick(nameInput.ifBlank { null }, descInput.ifBlank { null }, supportsFileUploads, supportsVision, supportsThinking) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp)
                     ) {
@@ -877,6 +897,8 @@ fun AddModelBottomSheet(
                     SwitchRow(title = "📁 Datei-Uploads", subtitle = "Verarbeitet Dateien", checked = supportsFileUploads, onCheckedChange = { supportsFileUploads = it })
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchRow(title = "👁️ Vision", subtitle = "Bilderkennung", checked = supportsVision, onCheckedChange = { supportsVision = it })
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SwitchRow(title = "🧠 Thinking", subtitle = "Modell kann denken (State-Tag <think:active>)", checked = supportsThinking, onCheckedChange = { supportsThinking = it })
                     Spacer(modifier = Modifier.height(24.dp))
                     Button(
                         onClick = {
@@ -887,6 +909,7 @@ fun AddModelBottomSheet(
                                 descInput.ifBlank { null },
                                 supportsFileUploads,
                                 supportsVision,
+                                supportsThinking,
                                 if (isJarvisPc) "jarvisPC" else "ollama"
                             )
                         },
@@ -1120,11 +1143,11 @@ fun ModelLibraryScreenPreview() {
                 ModelInfo.Local(id = "2", name = "mistral-7b-v0.2", path = "/path/2", sizeBytes = 4100000000L, supportsFileUploads = true)
             ),
             currentModel = ModelInfo.Simulation,
-            onRequestFileSelection = { _, _, _, _ -> },
-            onSaveRemoteModel = { _, _, _, _, _, _, _ -> },
+            onRequestFileSelection = { _, _, _, _, _ -> },
+            onSaveRemoteModel = { _, _, _, _, _, _, _, _ -> },
             onSaveChainModel = { _, _, _ -> },
             onDeleteModel = {},
-            onUpdateModelMetadata = { _, _, _, _, _, _, _, _ -> },
+            onUpdateModelMetadata = { _, _, _, _, _, _, _, _, _ -> },
             onSelectModel = {},
             onBackClick = {}
         )

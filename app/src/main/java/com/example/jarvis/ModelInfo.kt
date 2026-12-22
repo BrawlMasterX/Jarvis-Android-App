@@ -42,7 +42,8 @@ sealed class ModelInfo {
     abstract val name: String
     abstract val customName: String?
     abstract val description: String?
-    val supportsThinking: Boolean = false
+    /** Ob dieses Modell Thinking/Reasoning unterstützt (wird in den Modell-Einstellungen gewählt). */
+    abstract val supportsThinking: Boolean
     abstract val supportsFileUploads: Boolean
     abstract val supportsVision: Boolean
     abstract val addedDate: Long
@@ -75,6 +76,7 @@ sealed class ModelInfo {
         if (!desc.isNullOrBlank()) editor.putString("meta_desc_$key", desc.trim()) else editor.remove("meta_desc_$key")
         editor.putBoolean("meta_files_$key", supportsFileUploads)
         editor.putBoolean("meta_vision_$key", supportsVision)
+        editor.putBoolean("meta_thinking_$key", supportsThinking)
         if (addedDate > 0) editor.putLong("meta_added_date_$key", addedDate)
         editor.apply()
     }
@@ -105,6 +107,7 @@ sealed class ModelInfo {
             val description = prefs.getString("meta_desc_$key", null)
             val supportsFileUploads = prefs.getBoolean("meta_files_$key", false)
             val supportsVision = prefs.getBoolean("meta_vision_$key", false)
+            val supportsThinking = prefs.getBoolean("meta_thinking_$key", false)
             val addedDate = prefs.getLong("meta_added_date_$key", 0L)
 
             return when (typeStr) {
@@ -121,6 +124,7 @@ sealed class ModelInfo {
                         description = description,
                         supportsFileUploads = supportsFileUploads,
                         supportsVision = supportsVision,
+                        supportsThinking = supportsThinking,
                         addedDate = finalAddedDate
                     )
                 }
@@ -136,6 +140,7 @@ sealed class ModelInfo {
                         description = description,
                         supportsFileUploads = supportsFileUploads,
                         supportsVision = supportsVision,
+                        supportsThinking = supportsThinking,
                         addedDate = addedDate
                     )
                 }
@@ -149,6 +154,7 @@ sealed class ModelInfo {
                         description = description,
                         supportsFileUploads = supportsFileUploads,
                         supportsVision = supportsVision,
+                        supportsThinking = supportsThinking,
                         addedDate = addedDate
                     )
                 }
@@ -163,6 +169,7 @@ sealed class ModelInfo {
                         description = description,
                         supportsFileUploads = supportsFileUploads,
                         supportsVision = supportsVision,
+                        supportsThinking = supportsThinking,
                         addedDate = addedDate
                     )
                 }
@@ -180,6 +187,7 @@ sealed class ModelInfo {
         override val description: String? = null,
         override val supportsFileUploads: Boolean = false,
         override val supportsVision: Boolean = false,
+        override val supportsThinking: Boolean = false,
         override val addedDate: Long = 0L
     ) : ModelInfo() {
         override val formattedSize: String
@@ -200,6 +208,7 @@ sealed class ModelInfo {
         override val description: String? = null,
         override val supportsFileUploads: Boolean = false,
         override val supportsVision: Boolean = false,
+        override val supportsThinking: Boolean = false,
         override val addedDate: Long = 0L
     ) : ModelInfo() {
         override val formattedSize: String = "Remote (Ollama)"
@@ -222,6 +231,7 @@ sealed class ModelInfo {
         override val description: String? = null,
         override val supportsFileUploads: Boolean = false,
         override val supportsVision: Boolean = false,
+        override val supportsThinking: Boolean = false,
         override val addedDate: Long = 0L
     ) : ModelInfo() {
         override val formattedSize: String = "Remote (Jarvis PC)"
@@ -243,6 +253,7 @@ sealed class ModelInfo {
         override val description: String? = null,
         override val supportsFileUploads: Boolean = false,
         override val supportsVision: Boolean = false,
+        override val supportsThinking: Boolean = false,
         override val addedDate: Long = 0L
     ) : ModelInfo() {
         override val formattedSize: String = "Modell-Kette (${modelPaths.size})"
@@ -263,6 +274,7 @@ sealed class ModelInfo {
         override val description: String? = "Simulierte KI für Testzwecke ohne lokales Modell oder Server"
         override val supportsFileUploads: Boolean = true
         override val supportsVision: Boolean = true
+        override val supportsThinking: Boolean = false
         override val addedDate: Long = 0L
         override val formattedSize: String = "Intern"
         override val typeKey: String = "simulation"

@@ -37,27 +37,29 @@ object ToolCallParser {
     private val TOOL_TAG_FALLBACK_REGEX = Regex("""<([a-zA-Z0-9_:-]+)>\s*(\{.*?\})\s*(</[a-zA-Z0-9_:-]+>|)""", RegexOption.DOT_MATCHES_ALL)
 
     // Entfernt Denk-(Think)-Blöcke: sowohl gepaarte <think>...</think> als auch unvollständige <think>... am Textende sofort beim Streaming.
+    // Der Negative-Lookahead (?![\w:-]) schützt State-Tags wie <think:active>
+    // davor, als Denk-Block fehlinterpretiert zu werden (analog PC-TagStreamParser).
     private val THINK_BLOCK_REGEX = Regex(
-        """\s*<(?:think|thinking|thought|reasoning)\b[^>]*>.*?(?:</(?:think|thinking|thought|reasoning)>|$)|\s*</?(?:think|thinking|thought|reasoning)>""",
+        """\s*<(?:think|thinking|thought|reasoning)(?![\w:-])[^>]*>.*?(?:</(?:think|thinking|thought|reasoning)(?![\w:-])>|$)|\s*</?(?:think|thinking|thought|reasoning)(?![\w:-])>""",
         setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
     )
 
     // Extrahiert den Inhalt abgeschlossener Denk-Blöcke, damit der Denkprozess
     // separat angezeigt werden kann (ausklappbarer Denkblock in der UI).
     private val THINK_CONTENT_REGEX = Regex(
-        """<(?:think|thinking|thought|reasoning)\b[^>]*>(.*?)</(?:think|thinking|thought|reasoning)>""",
+        """<(?:think|thinking|thought|reasoning)(?![\w:-])[^>]*>(.*?)</(?:think|thinking|thought|reasoning)(?![\w:-])>""",
         setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
     )
 
     // Öffnendes Denk-Tag (für Suche nach ungeschlossenem Tag am Streaming-Ende)
     private val OPEN_THINK_TAG_REGEX = Regex(
-        """<(?:think|thinking|thought|reasoning)\b[^>]*>""",
+        """<(?:think|thinking|thought|reasoning)(?![\w:-])[^>]*>""",
         RegexOption.IGNORE_CASE
     )
 
     // Einzelne Denk-Öffnungs-/Schließ-Tags.
     private val THINK_TAG_ONLY_REGEX = Regex(
-        """</?(?:think|thinking|thought|reasoning)\b[^>]*>""",
+        """</?(?:think|thinking|thought|reasoning)(?![\w:-])[^>]*>""",
         RegexOption.IGNORE_CASE
     )
 
@@ -107,6 +109,9 @@ object ToolCallParser {
         "title", "param", "params", "parameter", "value", "text", "name",
         "newtitle", "new_title", "new-title", "chatname", "chat_title", "chat-title"
     )
+
+    // Hart kanonisierte Fallback-Tags, auch wenn die Registry (vorübergehend) leer ist.
+    private val FALLBACK_KNOWN_TAGS = setOf("set:title", "set_title", "set-title", "web:search", "web_search", "web-search")
 
     // Key-Value-Fallback für fehlerhaftes JSON (Anführungszeichen beliebig, Keys varianteneristisch)
     private val TITLE_KEY_VALUE_REGEX = Regex(
@@ -243,8 +248,7 @@ object ToolCallParser {
             val tag = normalizeTag(rawTag)
 
             // Nur registrierte oder typische Tool-Tags verarbeiten
-            val isKnownTag = ToolRegistry.getTool(tag) != null ||
-                tag in setOf("set:title", "set_title", "set-title", "web:search", "web_search", "web-search")
+            val isKnownTag = ToolRegistry.getTool(tag) != null || tag in FALLBACK_KNOWN_TAGS
             if (!isKnownTag) continue
 
             val tagStartIndex = match.range.first
@@ -355,19 +359,45 @@ object ToolCallParser {
     }
 
     /**
+     * Erkennt bekannte State-Tags (z. B. <think:active>) im Antworttext —
+     * State-Tags werden, genau wie Tools, direkt im Textverlauf gelesen.
+     * Wirkt nur, wenn das gewählte Modell Thinking unterstützt.
+     */
+    fun extractStateTags(text: String): Set<String> {
+        if (!ThinkModeState.modelSupportsThinking) return emptySet()
+        val known = ThinkModeState.stateTags()
+        val found = mutableSetOf<String>()
+        for (m in OPEN_TAG_REGEX.findAll(text)) {
+            val normalized = ThinkModeState.normalizeTag(m.groupValues[1])
+            if (normalized in known) found.add(normalized)
+        }
+        return found
+    }
+
+    /**
      * Entfernt Tool-Tags aus dem Text zur sauberen Anzeige:
      * vollständige <tag>{...}</tag>-Aufrufe, verwaiste Einzel-Tags (</set:title>, <set_title>),
-     * abgeschnittene Schließ-Tags (</web:search) und unvollständige Aufrufe am Textende.
+     * abgeschnittene Schließ-Tags (</web:search), unvollständige Aufrufe am Textende
+     * und State-Tags (z. B. <think:active></think:active>).
      */
     fun removeToolCalls(text: String): String {
         val withoutThink = THINK_BLOCK_REGEX.replace(text, "")
         val cleaned = TOOL_TAG_FALLBACK_REGEX.replace(withoutThink, "")
         val withoutOrphans = ORPHAN_TOOL_TAG_REGEX.replace(cleaned, "")
+        val withoutStateTags = STATE_TAG_REGEX.replace(withoutOrphans, "")
         val danglingRegex = Regex("""<([a-zA-Z0-9_:-]+)>\s*\{.*$""", RegexOption.DOT_MATCHES_ALL)
-        val withoutDangling = danglingRegex.replace(withoutOrphans, "")
+        val withoutDangling = danglingRegex.replace(withoutStateTags, "")
         // Trailing abgeschnittene Schließ- oder Öffnungs-Tags am Textende entfernen (z. B. </web:search oder </set:title)
         val trailingTruncatedRegex = Regex("""</?[a-zA-Z0-9_:-]*$""")
         return trailingTruncatedRegex.replace(withoutDangling, "").trim()
+    }
+
+    /** State-Tags aller ThinkModeState-Spezifikationen inkl. Namens-Varianten. */
+    private val STATE_TAG_REGEX: Regex by lazy {
+        val variants = ThinkModeState.stateTags()
+            .flatMap { listOf(it, it.replace(':', '_'), it.replace(':', '-')) }
+            .toSet()
+        Regex("""</?(?:${variants.joinToString("|") { Regex.escape(it) }})(?:>|(?=[\s\n\r]|$))""")
     }
 
     /** Verwaiste Einzel-Tags aller registrierten Tools inkl. Namens-Varianten und fehlendem closing '>'. */

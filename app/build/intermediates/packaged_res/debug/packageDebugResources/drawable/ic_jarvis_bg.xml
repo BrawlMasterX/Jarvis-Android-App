@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="512dp" android:height="512dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <!-- Hintergrund -->
+    <path android:pathData="M112,0 L400,0 A112,112 0 0,1 512,112 L512,400 A112,112 0 0,1 400,512 L112,512 A112,112 0 0,1 0,400 L0,112 A112,112 0 0,1 112,0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="256" android:centerY="256" android:gradientRadius="358">
+                <item android:color="#FF082F49" android:offset="0.0" />
+                <item android:color="#FF030712" android:offset="0.6" />
+                <item android:color="#FF020617" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Tech Grid Lines -->
+    <path android:pathData="M256,40 L256,472 M40,256 L472,256" android:strokeWidth="1" android:strokeColor="#2638BDF8" />
+    <path android:pathData="M256,256 m-170,0 a170,170 0 1,0 340,0 a170,170 0 1,0 -340,0" android:strokeWidth="1" android:strokeColor="#2638BDF8" />
+    <!-- Core Reactor Glow & Center -->
+    <path android:pathData="M256,256 m-42,0 a42,42 0 1,0 84,0 a42,42 0 1,0 -84,0" android:fillColor="#4D0284C7" />
+    <path android:pathData="M256,256 m-22,0 a22,22 0 1,0 44,0 a22,22 0 1,0 -44,0" android:fillColor="#FF38BDF8" />
+    <path android:pathData="M256,256 m-10,0 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0" android:fillColor="#FFFFFF" />
+    <path android:pathData="M256,236 L256,246 M256,266 L256,276 M236,256 L246,256 M266,256 L276,256" android:strokeWidth="1.5" android:strokeColor="#FFFFFF" />
+</vector>
