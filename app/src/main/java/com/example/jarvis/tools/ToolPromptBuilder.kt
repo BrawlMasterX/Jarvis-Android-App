@@ -16,32 +16,37 @@ object ToolPromptBuilder {
         enableThinking: Boolean = false
     ): String {
         val tools = ToolRegistry.getRegisteredTools()
-        // State-Tag-Anleitung (Denk-Modus-Steuerung) nur bei Thinking-fähigen Modellen.
         val stateInstructions = if (enableThinking) ThinkModeState.buildStateInstructions() else ""
-        if (tools.isEmpty() && !includeTitleInstruction && stateInstructions.isEmpty()) return ""
+        val thinkingActive = enableThinking && ThinkModeState.thinkModeActive
 
         val sb = StringBuilder()
-        sb.append("\n\n---\nWERKZEUGE:\n")
 
-        for (spec in tools) {
-            sb.append("- <${spec.tag}>{\"${ToolArgs.CANONICAL_KEY}\":\"...\"}</${spec.tag}> — ${spec.description}\n")
+        if (!thinkingActive) {
+            sb.append("\n\nWICHTIGE REGEL: Antworte direkt, präzise und OHNE Denkprozess oder <think>-Tags.\n")
         }
 
-        sb.append(
-            "\nREGELN FÜR WERKZEUGE:\n" +
-            "1. Nutze das <web:search>-Tool NUR dann, wenn der Benutzer ausdrücklich nach aktuellen Nachrichten, Live-Informationen oder einer Websuche fragt.\n" +
-            "2. Verwende KEINE Tools bei normalen Unterhaltungen, Begrüßungen, Erklärungen oder allgemeinem Wissen.\n" +
-            "3. Format für Tool-Aufrufe (falls erforderlich) — IMMER GENAU SO, mit gültigem JSON und dem Schlüssel \"${ToolArgs.CANONICAL_KEY}\":\n" +
-            "   <web:search>{\"${ToolArgs.CANONICAL_KEY}\":\"Suchbegriff\"}</web:search>\n" +
-            "4. Antworte ansonsten direkt, natürlich und auf Deutsch in eigenen Worten.\n"
-        )
+        if (tools.isNotEmpty() || includeTitleInstruction || stateInstructions.isNotEmpty()) {
+            sb.append("\n---\nWERKZEUGE:\n")
 
-        if (includeTitleInstruction) {
-            sb.append("5. Setze ganz am Ende der finalen Antwort den Chat-Titel — gleiches JSON-Format wie beim Websuchen: <set:title>{\"${ToolArgs.CANONICAL_KEY}\":\"Dein Titel\"}</set:title>\n")
+            for (spec in tools) {
+                sb.append("- <${spec.tag}>{\"${ToolArgs.CANONICAL_KEY}\":\"...\"}</${spec.tag}> — ${spec.description}\n")
+            }
+
+            sb.append(
+                "\nREGELN FÜR WERKZEUGE:\n" +
+                "1. Nutze das <web:search>-Tool NUR dann, wenn der Benutzer ausdrücklich nach aktuellen Nachrichten, Live-Informationen oder einer Websuche fragt.\n" +
+                "2. Verwende KEINE Tools bei normalen Unterhaltungen, Begrüßungen, Erklärungen oder allgemeinem Wissen.\n" +
+                "3. Format für Tool-Aufrufe (falls erforderlich) — IMMER GENAU SO, mit gültigem JSON und dem Schlüssel \"${ToolArgs.CANONICAL_KEY}\":\n" +
+                "   <web:search>{\"${ToolArgs.CANONICAL_KEY}\":\"Suchbegriff\"}</web:search>\n" +
+                "4. Antworte ansonsten direkt, natürlich und auf Deutsch in eigenen Worten.\n"
+            )
+
+            if (includeTitleInstruction) {
+                sb.append("5. Setze ganz am Ende der finalen Antwort den Chat-Titel — gleiches JSON-Format wie beim Websuchen: <set:title>{\"${ToolArgs.CANONICAL_KEY}\":\"Dein Titel\"}</set:title>\n")
+            }
+
+            sb.append(stateInstructions)
         }
-
-        // State-Tag-Anleitung (Denk-Modus-Steuerung) nur bei Thinking-fähigen Modellen.
-        sb.append(stateInstructions)
 
         return sb.toString()
     }

@@ -157,20 +157,29 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChat(
             return env->NewStringUTF("Fehler: Vokabular konnte nicht aus dem Modell gelesen werden.");
         }
 
-        // Format prompt using Chat Template
-        formatted_prompt = format_chat_prompt(g_model, promptStr);
+        // Avoid double formatting if promptStr is already ChatML formatted (<|im_start|>)
+        if (promptStr.find("<|im_start|>") != std::string::npos) {
+            formatted_prompt = promptStr;
+        } else {
+            formatted_prompt = format_chat_prompt(g_model, promptStr);
+        }
 
-        // Context setup
+        // Context setup optimized for mobile (e.g. Snapdragon 8 Elite)
         int hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
         int num_threads = std::min(6, std::max(2, hardware_threads));
+        int batch_threads = std::min(8, std::max(4, hardware_threads));
 
         llama_context_params ctx_params = llama_context_default_params();
         uint32_t model_n_ctx = llama_model_n_ctx_train(g_model);
-        ctx_params.n_ctx = (model_n_ctx > 0) ? std::min((uint32_t)32768, model_n_ctx) : 4096;
+        uint32_t target_n_ctx = 4096;
+        if (model_n_ctx > 0 && model_n_ctx < target_n_ctx) {
+            target_n_ctx = model_n_ctx;
+        }
+        ctx_params.n_ctx = target_n_ctx;
         ctx_params.n_batch = 2048;
         ctx_params.n_ubatch = 512;
         ctx_params.n_threads = num_threads;
-        ctx_params.n_threads_batch = num_threads;
+        ctx_params.n_threads_batch = batch_threads;
 
         ctx = llama_init_from_model(g_model, ctx_params);
     }
@@ -325,20 +334,29 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
             return;
         }
 
-        // Format prompt using Chat Template
-        formatted_prompt = format_chat_prompt(g_model, promptStr);
+        // Avoid double formatting if promptStr is already ChatML formatted (<|im_start|>)
+        if (promptStr.find("<|im_start|>") != std::string::npos) {
+            formatted_prompt = promptStr;
+        } else {
+            formatted_prompt = format_chat_prompt(g_model, promptStr);
+        }
 
-        // Context setup
+        // Context setup optimized for mobile (e.g. Snapdragon 8 Elite)
         int hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
         int num_threads = std::min(6, std::max(2, hardware_threads));
+        int batch_threads = std::min(8, std::max(4, hardware_threads));
 
         llama_context_params ctx_params = llama_context_default_params();
         uint32_t model_n_ctx = llama_model_n_ctx_train(g_model);
-        ctx_params.n_ctx = (model_n_ctx > 0) ? std::min((uint32_t)32768, model_n_ctx) : 4096;
+        uint32_t target_n_ctx = 4096;
+        if (model_n_ctx > 0 && model_n_ctx < target_n_ctx) {
+            target_n_ctx = model_n_ctx;
+        }
+        ctx_params.n_ctx = target_n_ctx;
         ctx_params.n_batch = 2048;
         ctx_params.n_ubatch = 512;
         ctx_params.n_threads = num_threads;
-        ctx_params.n_threads_batch = num_threads;
+        ctx_params.n_threads_batch = batch_threads;
 
         ctx = llama_init_from_model(g_model, ctx_params);
     }
@@ -377,6 +395,8 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
         return;
     }
 
+    auto t_start_prefill = std::chrono::high_resolution_clock::now();
+
     // Evaluate prompt tokens in chunks of n_batch
     const int32_t n_batch = static_cast<int32_t>(llama_n_batch(ctx));
     for (int32_t i = 0; i < n_prompt; i += n_batch) {
@@ -388,6 +408,10 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
             return;
         }
     }
+
+    auto t_end_prefill = std::chrono::high_resolution_clock::now();
+    double prefill_sec = std::chrono::duration<double>(t_end_prefill - t_start_prefill).count();
+    LOGI("Prompt-Prefill beendet: %d Tokens in %.3f s (%.1f Tokens/s)", n_prompt, prefill_sec, prefill_sec > 0 ? n_prompt / prefill_sec : 0);
 
     // Sampling chain init
     auto sparams = llama_sampler_chain_default_params();
