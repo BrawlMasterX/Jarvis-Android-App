@@ -43,7 +43,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.sp
 import com.example.jarvis.R
 import com.example.jarvis.ChatMessage
-import com.example.jarvis.tools.ThinkModeState
+
 
 val CopyIcon = ImageVector.Builder(
     name = "Copy",
@@ -485,6 +485,15 @@ fun MessageBubble(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
+            )
+        }
+
+        // 0. State-Wechsel-Chips: kleines Feld, das NUR diese eine Nachricht betrifft
+        //    (pro Nachricht wird der State bei neuer Nutzernachricht zurückgesetzt).
+        if (!isUser && message.stateChanges.isNotEmpty()) {
+            ThinkStateChips(
+                stateChanges = message.stateChanges,
+                modifier = Modifier.padding(bottom = 4.dp)
             )
         }
 

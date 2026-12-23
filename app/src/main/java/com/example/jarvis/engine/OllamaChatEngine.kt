@@ -22,8 +22,22 @@ import java.net.URL
 import java.net.UnknownHostException
 
 /**
- * ChatEngine Implementation für Ollama und OpenAI-kompatible Server/Gateways.
- * Unterstützt z. B. http://192.168.178.100:11434, http://localhost:8000, Tailscale URLs etc.
+ * ChatEngine-Implementierung für Ollama und alle OpenAI-kompatiblen Server/Gateways.
+ *
+ * Unterstützte Ziel-Typen (wird automatisch über Kandidaten-Endpunkte erkannt):
+ *  - Ollama nativ:            http://host:11434           (Endpunkte /api/chat, /api/generate)
+ *  - OpenAI-kompatibel:       http://host:port/v1         (Endpunkt /v1/chat/completions)
+ *  - Gateways/Tailscale:      beliebige Basis-URL mit oder ohne Pfad-Suffix
+ *
+ * Think-Steuerung (wichtig für das Verständnis des "think"-Flags im Payload):
+ *  1. [ThinkModeState] ist ein globaler State-Handler. Ob überhaupt gedacht werden darf,
+ *     entscheidet [enableThinking] (Capability des Modells aus den Modell-Einstellungen).
+ *  2. Pro Nutzernachricht beginnt der Denkmodus INAKTIV ([ThinkModeState.resetForNewUserMessage]).
+ *     Die erste Anfrage einer Nachricht enthält deshalb "think": false.
+ *  3. Schreibt das Modell selbst den State-Tag <think:active> in seine Antwort, erkannt
+ *     [com.example.jarvis.domain.usecase.SendMessageUseCase] das live und löst eine
+ *     weitere Loop-Iteration aus — DIESE Anfrage enthält dann "think": true.
+ *     Der State wirkt nie über Nachrichtengrenzen hinweg (bewusstes Design).
  */
 class OllamaChatEngine(
     private val rawUrl: String,
@@ -35,81 +49,18 @@ class OllamaChatEngine(
     private val TAG = "OllamaChatEngine"
 
     init {
-        // Capability des Modells an den globalen State-Handler melden (wie STATE_REGISTRY im Gateway).
-        // Nur wenn das Modell in den Einstellungen als "Thinking unterstützt" markiert ist,
-        // kann der Denk-Modus per State-Tag (<think:active>) bzw. think-Flag aktiv werden.
+        // Capability des Modells an den globalen State-Handler melden.
+        // ACHTUNG: Jedes Konstrukt dieser Engine überschreibt den globalen State!
+        // Deshalb gibt es KEINE Wegwerf-Instanzen nur für Hilfslogik mehr
+        // (siehe Companion-Objekt: cleanBaseUrl() ist eine pure Funktion).
         ThinkModeState.setModelSupportsThinking(enableThinking)
     }
 
     /**
-     * Überprüft präzise, ob die App in einem echten Android-Emulator ausgeführt wird.
-     * Schließt echte Hardware (z. B. Qualcomm, Exynos, MediaTek, Kirin) zuverlässig aus.
-     */
-    private fun isEmulator(): Boolean {
-        return try {
-            val hardware = android.os.Build.HARDWARE ?: ""
-            val model = android.os.Build.MODEL ?: ""
-            val product = android.os.Build.PRODUCT ?: ""
-            val fingerprint = android.os.Build.FINGERPRINT ?: ""
-
-            hardware.contains("goldfish") ||
-                    hardware.contains("ranchu") ||
-                    model.contains("google_sdk") ||
-                    model.contains("Emulator") ||
-                    model.contains("Android SDK built for x86") ||
-                    product.contains("sdk_gphone") ||
-                    product.contains("google_sdk") ||
-                    (fingerprint.startsWith("generic") &&
-                            !hardware.contains("qcom") &&
-                            !hardware.contains("exynos") &&
-                            !hardware.contains("mtk") &&
-                            !hardware.contains("kirin"))
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    /**
      * Ermittelt die bereinigte Basis-URL des Ollama-Servers ohne Pfadsuffixe wie /api/chat, /v1 etc.
+     * Delegiert an die pure Companion-Funktion [OllamaChatEngine.cleanBaseUrl].
      */
-    private fun getCleanBaseUrl(): String {
-        var url = rawUrl.trim()
-        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
-            url = "http://$url"
-        }
-
-        // Falls wir im Emulator laufen, ersetze localhost/127.0.0.1 durch 10.0.2.2 (Host PC Interface)
-        if (isEmulator()) {
-            if (url.contains("localhost", ignoreCase = true)) {
-                url = url.replace("localhost", "10.0.2.2", ignoreCase = true)
-            } else if (url.contains("127.0.0.1")) {
-                url = url.replace("127.0.0.1", "10.0.2.2")
-            }
-        }
-
-        while (url.endsWith("/")) {
-            url = url.dropLast(1).trim()
-        }
-        val suffixesToRemove = listOf(
-            "/api/chat",
-            "/v1/chat/completions",
-            "/api/generate",
-            "/api/tags",
-            "/v1/models",
-            "/api",
-            "/v1"
-        )
-        for (suffix in suffixesToRemove) {
-            if (url.endsWith(suffix, ignoreCase = true)) {
-                url = url.substring(0, url.length - suffix.length).trim()
-                while (url.endsWith("/")) {
-                    url = url.dropLast(1).trim()
-                }
-            }
-        }
-        val fallbackDefault = if (isEmulator()) "http://10.0.2.2:11434" else "http://localhost:11434"
-        return url.ifBlank { fallbackDefault }
-    }
+    private fun getCleanBaseUrl(): String = cleanBaseUrl(rawUrl)
 
     /**
      * Erstellt eine Liste von Kandidaten-Endpunkten für Chat-Anfragen.
@@ -135,6 +86,8 @@ class OllamaChatEngine(
 
     /**
      * Prüft, ob es sich um einen reinen Netzwerk-/Socket-Verbindungsfehler handelt.
+     * Bei solchen Fehlern schlagen alle weiteren Kandidaten auf demselben Host fehl —
+     * die Kandidaten-Schleife bricht dann sofort ab (kein blockierender Timeout-Kaskaden-Effekt).
      */
     private fun isSocketOrNetworkFailure(e: Exception): Boolean {
         return e is SocketTimeoutException ||
@@ -145,11 +98,16 @@ class OllamaChatEngine(
     }
 
     /**
-     * Formatiert Socket- und Netzwerkfehler in eine verständliche und handlungsrelevante Fehlermeldung.
+     * Formatiert Socket- und Netzwerkfehler in eine verständliche, handlungsrelevante Fehlermeldung.
+     *
+     * WICHTIG (Bugfix): Diese Methode darf KEINE Wegwerf-Instanz von [OllamaChatEngine]
+     * erzeugen — der Konstruktor setzt [ThinkModeState] global (Capability + State-Reset).
+     * Die URL-Bereinigung erfolgt deshalb über die pure Funktion [OllamaChatEngine.cleanBaseUrl].
      */
     private fun formatNetworkException(e: Exception, targetUrl: String = ""): Exception {
+        // Pure Funktion: keine Engine-Instanziierung, keine Seiteneffekte auf ThinkModeState!
         val cleanBase = if (targetUrl.isNotBlank()) {
-            OllamaChatEngine(targetUrl).getCleanBaseUrl()
+            cleanBaseUrl(targetUrl)
         } else {
             getCleanBaseUrl()
         }
@@ -162,7 +120,7 @@ class OllamaChatEngine(
             cleanBase
         }
 
-        val port = extractPort(cleanBase)
+        val port = OllamaChatEngine.extractPort(cleanBase)
 
         return when (e) {
             is SocketTimeoutException -> {
@@ -194,15 +152,6 @@ class OllamaChatEngine(
                 val msg = e.message ?: e.javaClass.simpleName
                 Exception("Verbindungsfehler zu $hostAndPort: $msg", e)
             }
-        }
-    }
-
-    private fun extractPort(urlStr: String): String {
-        return try {
-            val uri = URI(urlStr)
-            if (uri.port != -1) uri.port.toString() else "11434"
-        } catch (_: Exception) {
-            "11434"
         }
     }
 
@@ -299,7 +248,10 @@ class OllamaChatEngine(
      */
     private fun buildStopSequences(): JSONArray {
         val stops = JSONArray()
-        for (tag in com.example.jarvis.tools.ToolRegistry.getAllTags()) {
+        // NUR echte Tool-Tags als Stop-Sequenzen — State-Tags (z.B. </think:active>)
+        // dürfen die Generierung NICHT beenden, sonst ist die Antwort der KI ab der
+        // State-Wechsel-Stelle leer.
+        for (tag in com.example.jarvis.tools.ToolRegistry.getToolTags()) {
             stops.put("</$tag>")
         }
         return stops
@@ -324,6 +276,7 @@ class OllamaChatEngine(
         // geht "think": true. Ollama native erhält den obersten "think"-Schlüssel;
         // OpenAI-kompatible Server bekommen "reasoning_effort" weiter unten.
         val thinkEnabled = ThinkModeState.modelSupportsThinking && ThinkModeState.thinkModeActive
+        Log.d(TAG, "think-Flag für Request: $thinkEnabled (Modell kann Thinking: ${ThinkModeState.modelSupportsThinking}, State aktiv: ${ThinkModeState.thinkModeActive})")
         payload.put("think", thinkEnabled)
 
         val options = JSONObject()
@@ -424,7 +377,9 @@ class OllamaChatEngine(
                         var line: String?
                         while (reader.readLine().also { line = it } != null) {
                             val event = parseEventFromLine(line!!) ?: continue
-                            if (event.chunk.isNotEmpty()) {
+                            // WICHTIG: Auch reine Denken-Events (chunk leer, thinkingChunk gefüllt)
+                            // weiterreichen — sonst geht der gesamte Denkprozess verloren.
+                            if (event.chunk.isNotEmpty() || event.thinkingChunk.isNotEmpty()) {
                                 onEvent(event)
                             }
                         }
@@ -694,5 +649,91 @@ class OllamaChatEngine(
             Log.w(TAG, "Fehler bei GET /api/ps Abfrage: ${e.message}")
         }
         emptyList()
+    }
+
+    companion object {
+        /**
+         * PRURE FUNKTION (keine Instanziierung!): Prüft, ob die App in einem echten
+         * Android-Emulator ausgeführt wird. Schließt echte Hardware (Qualcomm, Exynos,
+         * MediaTek, Kirin) zuverlässig aus.
+         */
+        fun isEmulator(): Boolean {
+            return try {
+                val hardware = android.os.Build.HARDWARE ?: ""
+                val model = android.os.Build.MODEL ?: ""
+                val product = android.os.Build.PRODUCT ?: ""
+                val fingerprint = android.os.Build.FINGERPRINT ?: ""
+
+                hardware.contains("goldfish") ||
+                        hardware.contains("ranchu") ||
+                        model.contains("google_sdk") ||
+                        model.contains("Emulator") ||
+                        model.contains("Android SDK built for x86") ||
+                        product.contains("sdk_gphone") ||
+                        product.contains("google_sdk") ||
+                        (fingerprint.startsWith("generic") &&
+                                !hardware.contains("qcom") &&
+                                !hardware.contains("exynos") &&
+                                !hardware.contains("mtk") &&
+                                !hardware.contains("kirin"))
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        /**
+         * PRURE FUNKTION (keine Instanziierung!): Bereinigt eine rohe Server-URL zur
+         * Basis-URL ohne Pfadsuffixen (/api/chat, /v1, /api/generate, /api/tags, /v1/models).
+         * Fügt im Emulator die 10.0.2.2-Übersetzung hinzu und liefert bei leerer URL
+         * ein sinnvolles Fallback (http://10.0.2.2:11434 bzw. http://localhost:11434).
+         */
+        fun cleanBaseUrl(rawUrl: String): String {
+            var url = rawUrl.trim()
+            if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+                url = "http://$url"
+            }
+
+            // Im Emulator zeigt 10.0.2.2 auf den Host-PC (localhost/127.0.0.1 im Emulator = Gerät selbst).
+            if (isEmulator()) {
+                if (url.contains("localhost", ignoreCase = true)) {
+                    url = url.replace("localhost", "10.0.2.2", ignoreCase = true)
+                } else if (url.contains("127.0.0.1")) {
+                    url = url.replace("127.0.0.1", "10.0.2.2")
+                }
+            }
+
+            while (url.endsWith("/")) {
+                url = url.dropLast(1).trim()
+            }
+            val suffixesToRemove = listOf(
+                "/api/chat",
+                "/v1/chat/completions",
+                "/api/generate",
+                "/api/tags",
+                "/v1/models",
+                "/api",
+                "/v1"
+            )
+            for (suffix in suffixesToRemove) {
+                if (url.endsWith(suffix, ignoreCase = true)) {
+                    url = url.substring(0, url.length - suffix.length).trim()
+                    while (url.endsWith("/")) {
+                        url = url.dropLast(1).trim()
+                    }
+                }
+            }
+            val fallbackDefault = if (isEmulator()) "http://10.0.2.2:11434" else "http://localhost:11434"
+            return url.ifBlank { fallbackDefault }
+        }
+
+        /** PRURE FUNKTION: Extrahiert den Port aus einer URL (Fallback: 11434 für Ollama). */
+        fun extractPort(urlStr: String): String {
+            return try {
+                val uri = URI(urlStr)
+                if (uri.port != -1) uri.port.toString() else "11434"
+            } catch (_: Exception) {
+                "11434"
+            }
+        }
     }
 }

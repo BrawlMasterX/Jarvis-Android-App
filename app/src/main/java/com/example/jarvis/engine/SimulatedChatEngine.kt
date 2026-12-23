@@ -6,6 +6,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
+/**
+ * Fallback-Engine ohne echtes Modell: beantwortet jede Nachricht deterministisch
+ * mit einem Echo. Dient als sicherer Zustand, wenn kein Modell geladen ist oder
+ * das zuletzt aktive Modell entfernt/geladen wurde. Kann nicht denken — deshalb wird
+ * hier die globale Thinking-Capability ausdrücklich auf false gesetzt.
+ */
 class SimulatedChatEngine : ChatEngine {
 
     init {

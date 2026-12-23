@@ -49,9 +49,13 @@ class SendMessageUseCase @Inject constructor(
     private val PERSIST_THROTTLE_MS = 300L
     private val DEFAULT_TITLES = setOf("Neuer Chat", "Chat")
 
-    /** Schließt die Schließ-Tags aller registrierten Tools ab (inkl. Namens-Varianten wie </set_title>). */
+    /**
+     * Schließt die Schließ-Tags nur echter TOOLS ab (nicht der State-Tags!).
+     * State-Tags wie <think:active> dürfen die Generierung niemals beenden —
+     * sonst wäre die Antwort ab der State-Wechsel-Stelle leer.
+     */
     private val toolClosingTags: List<String> by lazy {
-        ToolRegistry.getAllTags().flatMap { tag ->
+        ToolRegistry.getToolTags().flatMap { tag ->
             listOf(tag, tag.replace(':', '_'), tag.replace(':', '-')).map { "</$it>" }
         }
     }
@@ -74,6 +78,11 @@ class SendMessageUseCase @Inject constructor(
                 currentSession.messages.toList()
             }
         }
+
+        // State gilt NUR pro Nachricht: jede neue Nutzernachricht startet im Normalmodus
+        // (Denkmodus aus). Das Modell kann den Denkmodus pro Nachricht per State-Tag neu
+        // einschalten — der State "lebt" nie über Nachrichtengrenzen hinweg.
+        ThinkModeState.resetForNewUserMessage()
 
         // 1. Nutzernachricht hinzufügen
         val userMsg = ChatMessage(text = text, isUser = true, senderName = "Du")
@@ -170,6 +179,9 @@ class SendMessageUseCase @Inject constructor(
         var aiMsg = ChatMessage(text = "", isUser = false, senderName = "KI ($activeModelName)")
         val toolRecords = mutableListOf<ToolCallRecord>()
         var introText = ""
+        // State-Tags, die das Modell in GENAU dieser Nutzernachricht gewechselt hat
+        // (nur für die Anzeige als kleines Feld im Verlauf, analog zu Tool-Cards).
+        val appliedStateTags = mutableListOf<String>()
 
         try {
             var iteration = 0
@@ -178,6 +190,26 @@ class SendMessageUseCase @Inject constructor(
             while (iteration < MAX_TOOL_ITERATIONS && keepLooping) {
                 iteration++
                 Log.d(TAG, "--- Loop-Iteration $iteration/$MAX_TOOL_ITERATIONS ---")
+
+                // System-Prompt bei JEDER Iteration neu bauen: So sieht das Modell
+                // immer den echten Live-State ('[AKTIVER STATE] ... AKTIV/INAKTIV')
+                // und versucht nicht, einen bereits aktiven Denkmodus erneut
+                // anzuschalten (kein redundantes "erst wechseln, dann denken").
+                if (workingContext.isNotEmpty() &&
+                    !workingContext[0].isUser && workingContext[0].senderName == "System"
+                ) {
+                    val freshInstructions = ToolPromptBuilder.buildInstructions(
+                        includeTitleInstruction = isFirstMessage,
+                        enableThinking = ThinkModeState.modelSupportsThinking
+                    )
+                    if (freshInstructions.isNotBlank()) {
+                        workingContext[0] = ChatMessage(
+                            text = freshInstructions.trim(),
+                            isUser = false,
+                            senderName = "System"
+                        )
+                    }
+                }
 
                 var accumulatedText = ""
                 // Denkprozess separat mitlaufen lassen (wird als Denkblock angezeigt,
@@ -202,6 +234,7 @@ class SendMessageUseCase @Inject constructor(
                     val detectedStateTags = ToolCallParser.extractStreamingStateTags(accumulatedText)
                     if (detectedStateTags.isNotEmpty() && ThinkModeState.applyDetectedTags(detectedStateTags)) {
                         stateChangeDetected = true
+                        recordStateChange(appliedStateTags)
                         Log.d(TAG, "Live-State-Wechsel: $detectedStateTags -> Denkmodus ${if (ThinkModeState.thinkModeActive) "AN" else "AUS"}")
                     }
 
@@ -234,13 +267,15 @@ class SendMessageUseCase @Inject constructor(
                         aiMsg = aiMsg.copy(
                             text = cleanCurrentText,
                             thinkingText = fullThinking.ifBlank { null },
-                            toolCalls = toolRecords.toList()
+                            toolCalls = toolRecords.toList(),
+                            stateChanges = appliedStateTags.toList()
                         )
                     } else {
                         aiMsg = aiMsg.copy(
                             postToolText = cleanCurrentText,
                             thinkingText = fullThinking.ifBlank { null },
-                            toolCalls = toolRecords.toList()
+                            toolCalls = toolRecords.toList(),
+                            stateChanges = appliedStateTags.toList()
                         )
                     }
                     upsertAiMessage(currentSession, aiMsg)
@@ -270,13 +305,14 @@ class SendMessageUseCase @Inject constructor(
                 val detectedStateTags = ToolCallParser.extractStateTags(accumulatedText)
                 if (detectedStateTags.isNotEmpty()) {
                     stateChangeDetected = ThinkModeState.applyDetectedTags(detectedStateTags) || stateChangeDetected
+                    recordStateChange(appliedStateTags)
                     Log.d(TAG, "State-Tags erkannt: $detectedStateTags -> Denkmodus ${if (ThinkModeState.thinkModeActive) "AN" else "AUS"}")
                 }
 
                 // Am Ende jeder Iteration hart persistieren (write-through, ohne Verzögerung)
                 sessionManager.updateSession(currentSession)
                 onSessionUpdated()
-                Log.d(TAG, "Iteration $iteration beendet. Stream-Länge: ${accumulatedText.length}")
+                Log.d(TAG, "Iteration $iteration beendet. Stream-Länge: ${accumulatedText.length}, Denken-Länge: ${accumulatedThinking.length}, Denkmodus-State: ${if (ThinkModeState.thinkModeActive) "AN" else "AUS"}")
 
                 val executableCalls = ToolCallParser.parseAllToolCalls(accumulatedText)
                     .filter { it.jsonArgs != null }
@@ -313,7 +349,7 @@ class SendMessageUseCase @Inject constructor(
 
                 // Zwischenstand sofort in der History persistieren:
                 // Nachricht der KI vor dem Tool-Call + vollständige Tool-Records überleben jetzt schon einen Absturz.
-                aiMsg = aiMsg.copy(toolCalls = toolRecords.toList())
+                aiMsg = aiMsg.copy(toolCalls = toolRecords.toList(), stateChanges = appliedStateTags.toList())
                 upsertAiMessage(currentSession, aiMsg)
                 sessionManager.updateSession(currentSession)
                 onSessionUpdated()
@@ -532,6 +568,18 @@ class SendMessageUseCase @Inject constructor(
             } else {
                 session.messages.add(msg)
             }
+        }
+    }
+
+    /**
+     * Merkt sich den aktuell aktiven State-Tag für die Anzeige im Verlauf
+     * (kleines Feld an der AI-Message, analog zu Tool-Cards). Doppelt wird nie
+     * geloggt — pro Nachricht wird jeder gewechselte State nur einmal angezeigt.
+     */
+    private fun recordStateChange(appliedStateTags: MutableList<String>) {
+        val currentTag = ThinkModeState.activeTag
+        if (currentTag !in appliedStateTags) {
+            appliedStateTags.add(currentTag)
         }
     }
 

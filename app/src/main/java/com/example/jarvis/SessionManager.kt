@@ -11,6 +11,14 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+/**
+ * Persistiert Chat-Sessions als JSON in den internen Speicher (chat_sessions.json).
+ *
+ * Schreibstrategie: Write-Through — jede Änderung (Nachricht, Titel, Pin, Ordner)
+ * wird sofort auf den Disk geschrieben, damit nichts bei einem Absturz verloren geht.
+ * Alle öffentlichen Methoden sind @Synchronized, da Streaming- und UI-Thread parallel
+ * schreiben. Ein In-Memory-Cache vermeidet bei jedem Update einen kompletten Disk-Read.
+ */
 class SessionManager(private val context: Context) {
 
     private val TAG = "SessionManager"
@@ -195,6 +203,9 @@ class SessionManager(private val context: Context) {
             if (msg.toolCalls.isNotEmpty()) {
                 msgJson.put("toolCalls", msg.toolCalls.toJsonArray())
             }
+            if (msg.stateChanges.isNotEmpty()) {
+                msgJson.put("stateChanges", JSONArray(msg.stateChanges))
+            }
             messagesArray.put(msgJson)
         }
         json.put("messages", messagesArray)
@@ -217,6 +228,7 @@ class SessionManager(private val context: Context) {
             val rawText = msgJson.optString("text", "")
             val savedThinkingText = msgJson.optString("thinkingText", "").ifBlank { null }
             val toolCalls = parseToolCalls(msgJson)
+            val stateChanges = parseStateChanges(msgJson)
 
             val (finalThinking, cleanedText) = if (!isUser && (rawText.contains("<think", ignoreCase = true) || rawText.contains("<thought", ignoreCase = true) || rawText.contains("<reasoning", ignoreCase = true))) {
                 val split = com.example.jarvis.tools.ToolCallParser.splitThinking(rawText)
@@ -238,7 +250,8 @@ class SessionManager(private val context: Context) {
                     senderName = msgJson.optString("senderName", "KI"),
                     toolCalls = toolCalls,
                     postToolText = postToolText,
-                    thinkingText = finalThinking
+                    thinkingText = finalThinking,
+                    stateChanges = stateChanges
                 )
             )
         }
@@ -253,6 +266,17 @@ class SessionManager(private val context: Context) {
             (0 until arr.length()).map { toolCallRecordFromJson(arr.getJSONObject(it)) }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to parse toolCalls of message", e)
+            emptyList()
+        }
+    }
+
+    private fun parseStateChanges(msgJson: JSONObject): List<String> {
+        if (!msgJson.has("stateChanges")) return emptyList()
+        return try {
+            val arr = msgJson.getJSONArray("stateChanges")
+            (0 until arr.length()).map { arr.getString(it) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse stateChanges of message", e)
             emptyList()
         }
     }

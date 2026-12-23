@@ -156,4 +156,15 @@ object ToolRegistry {
     fun getRegisteredTools(): List<Tool> = tools.values.toList()
 
     fun getAllTags(): Set<String> = tools.keys + stateTags
+
+    /**
+     * NUR echte Tool-Tags (ohne State-Tags). Diese Schließ-Tags dürfen als
+     * Stop-Sequenzen an den Server gehen und einen Client-Hard-Stop auslösen —
+     * State-Tags (z.B. <think:active>) NIEMALS, sonst wird die Antwort der KI
+     * genau dort abgeschnitten, wo sie den State wechselt.
+     */
+    fun getToolTags(): Set<String> = tools.keys.toSet()
+
+    /** Nur State-Tags (ohne echte Tools). */
+    fun getStateTags(): Set<String> = stateTags.toSet()
 }

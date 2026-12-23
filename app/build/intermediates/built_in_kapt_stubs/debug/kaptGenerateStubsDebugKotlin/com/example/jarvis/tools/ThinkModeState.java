@@ -8,10 +8,12 @@ package com.example.jarvis.tools;
  * - [modelSupportsThinking]: Capability des aktuell gewählten Modells (aus den
  *  Modell-Einstellungen). Ist sie false, wird IMMER /no_think bzw. think=false
  *  gesendet und kein State-Tag wirkt.
- * - [thinkModeActive]: Der aktuell aktive State. Bleibt aktiv, bis ein anderer
- *  State-Tag ihn ändert (siehe Python-Gateway).
+ * - [thinkModeActive]: Der aktuell aktive State. Gilt NUR pro Nachricht: bei
+ *  jeder neuen Nutzernachricht setzt [resetForNewUserMessage] den State auf
+ *  "normal:mode" zurück — das Modell muss den Denkmodus dann pro Nachricht
+ *  neu einschalten.
  */
-@kotlin.Metadata(mv = {2, 4, 0}, k = 1, xi = 48, d1 = {"\u0000R\n\u0002\u0018\u0002\n\u0002\u0010\u0000\n\u0002\b\u0003\n\u0002\u0010\u000e\n\u0000\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0000\n\u0002\u0010\u000b\n\u0002\b\u0004\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0000\n\u0002\u0018\u0002\n\u0002\b\b\n\u0002\u0010\u0002\n\u0002\b\u0002\n\u0002\u0010\"\n\u0002\b\b\n\u0002\u0010\u001e\n\u0002\b\u0004\b\u00c6\u0002\u0018\u00002\u00020\u0001:\u0002*+B\t\b\u0002\u00a2\u0006\u0004\b\u0002\u0010\u0003J\u000e\u0010\u001b\u001a\u00020\u001c2\u0006\u0010\u001d\u001a\u00020\u000bJ\f\u0010\u001e\u001a\b\u0012\u0004\u0012\u00020\u00050\u001fJ\u000e\u0010 \u001a\u00020\u00052\u0006\u0010!\u001a\u00020\u0005J\u000e\u0010\"\u001a\u00020\u000b2\u0006\u0010#\u001a\u00020\u0005J\u0018\u0010$\u001a\u00020\u001c2\u0006\u0010!\u001a\u00020\u00052\u0006\u0010%\u001a\u00020\u000bH\u0002J\u0014\u0010&\u001a\u00020\u000b2\f\u0010'\u001a\b\u0012\u0004\u0012\u00020\u00050(J\u0006\u0010)\u001a\u00020\u0005R\u000e\u0010\u0004\u001a\u00020\u0005X\u0082T\u00a2\u0006\u0002\n\u0000R*\u0010\u0006\u001a\u001e\u0012\u0004\u0012\u00020\u0005\u0012\u0004\u0012\u00020\b0\u0007j\u000e\u0012\u0004\u0012\u00020\u0005\u0012\u0004\u0012\u00020\b`\tX\u0082\u0004\u00a2\u0006\u0002\n\u0000R\u001e\u0010\f\u001a\u00020\u000b2\u0006\u0010\n\u001a\u00020\u000b@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\r\u0010\u000eR\u0014\u0010\u000f\u001a\b\u0012\u0004\u0012\u00020\u00110\u0010X\u0082\u0004\u00a2\u0006\u0002\n\u0000R\u0017\u0010\u0012\u001a\b\u0012\u0004\u0012\u00020\u00110\u0013\u00a2\u0006\b\n\u0000\u001a\u0004\b\u0014\u0010\u0015R\u001e\u0010\u0016\u001a\u00020\u00052\u0006\u0010\n\u001a\u00020\u0005@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\u0017\u0010\u0018R\u001e\u0010\u0019\u001a\u00020\u000b2\u0006\u0010\n\u001a\u00020\u000b@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\u001a\u0010\u000e\u00a8\u0006,"}, d2 = {"Lcom/example/jarvis/tools/ThinkModeState;", "", "<init>", "()V", "TAG", "", "stateRegistry", "Ljava/util/LinkedHashMap;", "Lcom/example/jarvis/tools/ThinkModeState$StateSpec;", "Lkotlin/collections/LinkedHashMap;", "value", "", "modelSupportsThinking", "getModelSupportsThinking", "()Z", "_state", "Lkotlinx/coroutines/flow/MutableStateFlow;", "Lcom/example/jarvis/tools/ThinkModeState$ThinkModeStateValue;", "state", "Lkotlinx/coroutines/flow/StateFlow;", "getState", "()Lkotlinx/coroutines/flow/StateFlow;", "activeTag", "getActiveTag", "()Ljava/lang/String;", "thinkModeActive", "getThinkModeActive", "setModelSupportsThinking", "", "supports", "stateTags", "", "normalizeTag", "tag", "handleStateTag", "rawTag", "setActiveTag", "force", "applyDetectedTags", "tags", "", "buildStateInstructions", "StateSpec", "ThinkModeStateValue", "app"})
+@kotlin.Metadata(mv = {2, 4, 0}, k = 1, xi = 48, d1 = {"\u0000R\n\u0002\u0018\u0002\n\u0002\u0010\u0000\n\u0002\b\u0003\n\u0002\u0010\u000e\n\u0000\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0000\n\u0002\u0010\u000b\n\u0002\b\u0004\n\u0002\u0018\u0002\n\u0002\u0018\u0002\n\u0000\n\u0002\u0018\u0002\n\u0002\b\b\n\u0002\u0010\u0002\n\u0002\b\u0002\n\u0002\u0010\"\n\u0002\b\n\n\u0002\u0010\u001e\n\u0002\b\u0004\b\u00c6\u0002\u0018\u00002\u00020\u0001:\u0002,-B\t\b\u0002\u00a2\u0006\u0004\b\u0002\u0010\u0003J\u000e\u0010\u001b\u001a\u00020\u001c2\u0006\u0010\u001d\u001a\u00020\u000bJ\f\u0010\u001e\u001a\b\u0012\u0004\u0012\u00020\u00050\u001fJ\u0010\u0010 \u001a\u0004\u0018\u00010\b2\u0006\u0010!\u001a\u00020\u0005J\u000e\u0010\"\u001a\u00020\u00052\u0006\u0010!\u001a\u00020\u0005J\u000e\u0010#\u001a\u00020\u000b2\u0006\u0010$\u001a\u00020\u0005J\u0006\u0010%\u001a\u00020\u001cJ\u0018\u0010&\u001a\u00020\u001c2\u0006\u0010!\u001a\u00020\u00052\u0006\u0010'\u001a\u00020\u000bH\u0002J\u0014\u0010(\u001a\u00020\u000b2\f\u0010)\u001a\b\u0012\u0004\u0012\u00020\u00050*J\u0006\u0010+\u001a\u00020\u0005R\u000e\u0010\u0004\u001a\u00020\u0005X\u0082T\u00a2\u0006\u0002\n\u0000R*\u0010\u0006\u001a\u001e\u0012\u0004\u0012\u00020\u0005\u0012\u0004\u0012\u00020\b0\u0007j\u000e\u0012\u0004\u0012\u00020\u0005\u0012\u0004\u0012\u00020\b`\tX\u0082\u0004\u00a2\u0006\u0002\n\u0000R\u001e\u0010\f\u001a\u00020\u000b2\u0006\u0010\n\u001a\u00020\u000b@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\r\u0010\u000eR\u0014\u0010\u000f\u001a\b\u0012\u0004\u0012\u00020\u00110\u0010X\u0082\u0004\u00a2\u0006\u0002\n\u0000R\u0017\u0010\u0012\u001a\b\u0012\u0004\u0012\u00020\u00110\u0013\u00a2\u0006\b\n\u0000\u001a\u0004\b\u0014\u0010\u0015R\u001e\u0010\u0016\u001a\u00020\u00052\u0006\u0010\n\u001a\u00020\u0005@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\u0017\u0010\u0018R\u001e\u0010\u0019\u001a\u00020\u000b2\u0006\u0010\n\u001a\u00020\u000b@BX\u0086\u000e\u00a2\u0006\b\n\u0000\u001a\u0004\b\u001a\u0010\u000e\u00a8\u0006."}, d2 = {"Lcom/example/jarvis/tools/ThinkModeState;", "", "<init>", "()V", "TAG", "", "stateRegistry", "Ljava/util/LinkedHashMap;", "Lcom/example/jarvis/tools/ThinkModeState$StateSpec;", "Lkotlin/collections/LinkedHashMap;", "value", "", "modelSupportsThinking", "getModelSupportsThinking", "()Z", "_state", "Lkotlinx/coroutines/flow/MutableStateFlow;", "Lcom/example/jarvis/tools/ThinkModeState$ThinkModeStateValue;", "state", "Lkotlinx/coroutines/flow/StateFlow;", "getState", "()Lkotlinx/coroutines/flow/StateFlow;", "activeTag", "getActiveTag", "()Ljava/lang/String;", "thinkModeActive", "getThinkModeActive", "setModelSupportsThinking", "", "supports", "stateTags", "", "specFor", "tag", "normalizeTag", "handleStateTag", "rawTag", "resetForNewUserMessage", "setActiveTag", "force", "applyDetectedTags", "tags", "", "buildStateInstructions", "StateSpec", "ThinkModeStateValue", "app"})
 public final class ThinkModeState {
     @org.jetbrains.annotations.NotNull()
     private static final java.lang.String TAG = "ThinkModeState";
@@ -101,6 +103,15 @@ public final class ThinkModeState {
     }
     
     /**
+     * Spezifikation eines registrierten State-Tags (für UI-Labels), null falls unbekannt.
+     */
+    @org.jetbrains.annotations.Nullable()
+    public final com.example.jarvis.tools.ThinkModeState.StateSpec specFor(@org.jetbrains.annotations.NotNull()
+    java.lang.String tag) {
+        return null;
+    }
+    
+    /**
      * Normalisiert Namens-Varianten (think_active, think-active) auf den registrierten Tag.
      */
     @org.jetbrains.annotations.NotNull()
@@ -117,6 +128,15 @@ public final class ThinkModeState {
     public final boolean handleStateTag(@org.jetbrains.annotations.NotNull()
     java.lang.String rawTag) {
         return false;
+    }
+    
+    /**
+     * Setzt den State auf Normalmodus zurück. Wird bei JEDER neuen Nutzernachricht
+     * aufgerufen (siehe SendMessageUseCase): State-Wechsel gelten damit nur pro
+     * Nachricht. Sobald der Nutzer wieder selbst schreibt, ist der Zustand wieder
+     * "normal" (kein Denken) — das Modell schaltet den Denkmodus pro Nachricht neu.
+     */
+    public final void resetForNewUserMessage() {
     }
     
     private final void setActiveTag(java.lang.String tag, boolean force) {

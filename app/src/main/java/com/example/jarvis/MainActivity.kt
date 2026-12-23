@@ -49,6 +49,15 @@ import com.example.jarvis.ui.theme.JarvisTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
+/**
+ * EinstiegActivity der App: Chat-UI (Compose) mit Session-Drawer, Nachrichtenliste,
+ * Eingabeleiste und Modell-Auswahl. Verdrahtet [ChatViewModel] (Hilt) mit den
+ * Wiederverwendungs-Composables aus com.example.jarvis.ui.components.
+ *
+ * Zuständig außerdem für:
+ *  - Laufzeit-Permissions (Benachrichtigungen ab Android 13, Lokales Netzwerk ab Android 16)
+ *  - Intent-Weiterleitung einer Session-ID ([EXTRA_SESSION_ID], z. B. aus der Benachrichtigung)
+ */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 

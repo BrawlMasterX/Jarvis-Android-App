@@ -23,6 +23,17 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import java.io.File
 
+/**
+ * Zentrale Verwaltung aller KI-Modelle (lokal, Ollama, Jarvis PC, Chain, Simulation).
+ *
+ * Aufgaben:
+ *  - Persistenz: Modell-Metadaten in SharedPreferences, Chat-Modelle als Dateipfade.
+ *  - Engine-Lebenzyklus: [createEngineForModel] baut die passende [ChatEngine] und meldet
+ *    die Thinking-Capability des Modells an [com.example.jarvis.tools.ThinkModeState].
+ *  - RAM-Verwaltung lokaler Modelle: 5-Minuten-Inaktivitätstimer, manuelles Entladen,
+ *    Vorab-Laden beim App-Start ([preloadModel]).
+ *  - Status-Beobachtung für die UI über StateFlows ([currentModel], [isLoading], [modelStatus]).
+ */
 class ModelManager(private val context: Context) {
     
     private val TAG = "ModelManager"
@@ -369,7 +380,10 @@ class ModelManager(private val context: Context) {
                     .apply()
                 
                 localModelPath = newPath
-                chatEngine = LlamaCppChatEngine(newPath)
+                // Bugfix: enableThinking wurde bisher nicht durchgereicht — beim Import eines lokalen
+                // Thinking-Modells ging die Capability verloren (ThinkModeState wurde im Engine-
+                // Konstruktor auf false zurückgesetzt). Jetzt korrekt übergeben.
+                chatEngine = LlamaCppChatEngine(newPath, enableThinking = supportsThinking)
                 
                 val modelInfo = getModelInfoForFile(localFile)
                 _currentModel.value = modelInfo
@@ -411,6 +425,10 @@ class ModelManager(private val context: Context) {
                 .remove("meta_thinking_$key")
                 .remove("meta_files_$key")
                 .remove("meta_vision_$key")
+                // Bugfix: Auch Typ-Marker und Ketten-Pfade mit löschen, sonst bleiben
+                // verwaiste Metadaten in den Preferences zurück (insbes. meta_chain_paths).
+                .remove("meta_model_type_$key")
+                .remove("meta_chain_paths_$key")
                 .apply()
 
             val file = File(path)

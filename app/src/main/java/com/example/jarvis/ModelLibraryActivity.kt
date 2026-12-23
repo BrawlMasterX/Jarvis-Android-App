@@ -42,6 +42,17 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+/**
+ * Verwaltungsbildschirm für alle KI-Modelle der App.
+ *
+ * Funktionen:
+ *  - Lokale GGUF/BIN-Modelle importieren (mit Fortschrittsdialog, [ModelManager.saveModelUri])
+ *  - Remote-Modelle anlegen (Ollama / Jarvis PC) bzw. Modell-Ketten (Fallback)
+ *  - Modelle auswählen, umbenennen, Metadaten (Vision/Dateien/Thinking) bearbeiten, löschen
+ *
+ * Der Import-Dialog-State lebt als reine Klasse-Felder (pendingImport*) — sie werden
+ * gesetzt, bevor der SAF-Dateipicker geöffnet wird, und beim Leseergebnis ausgewertet.
+ */
 @AndroidEntryPoint
 class ModelLibraryActivity : ComponentActivity() {
 

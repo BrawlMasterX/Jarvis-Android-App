@@ -22,5 +22,12 @@ data class ChatMessage(
      * Denk-Blöcken der Antwort. Null/leer, wenn das Modell nicht gedankt hat
      * oder Denken für das Modell deaktiviert ist.
      */
-    val thinkingText: String? = null
+    val thinkingText: String? = null,
+    /**
+     * State-Tags, die das Modell in GENAU dieser Nachricht gewechselt hat
+     * (z.B. "think:active"). Dient nur der Anzeige als kleines Feld im Verlauf —
+     * der State gilt pro Nachricht und wird bei jeder neuen Nutzernachricht
+     * auf "normal:mode" zurückgesetzt.
+     */
+    val stateChanges: List<String> = emptyList()
 )

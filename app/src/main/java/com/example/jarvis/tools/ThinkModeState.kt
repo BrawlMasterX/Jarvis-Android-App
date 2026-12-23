@@ -13,8 +13,10 @@ import kotlinx.coroutines.flow.asStateFlow
  * - [modelSupportsThinking]: Capability des aktuell gewählten Modells (aus den
  *   Modell-Einstellungen). Ist sie false, wird IMMER /no_think bzw. think=false
  *   gesendet und kein State-Tag wirkt.
- * - [thinkModeActive]: Der aktuell aktive State. Bleibt aktiv, bis ein anderer
- *   State-Tag ihn ändert (siehe Python-Gateway).
+ * - [thinkModeActive]: Der aktuell aktive State. Gilt NUR pro Nachricht: bei
+ *   jeder neuen Nutzernachricht setzt [resetForNewUserMessage] den State auf
+ *   "normal:mode" zurück — das Modell muss den Denkmodus dann pro Nachricht
+ *   neu einschalten.
  */
 object ThinkModeState {
     private const val TAG = "ThinkModeState"
@@ -88,6 +90,9 @@ object ThinkModeState {
     /** Alle registrierten State-Tag-Namen (für Prompt-Anleitung und Tag-Bereinigung). */
     fun stateTags(): Set<String> = stateRegistry.keys.toSet()
 
+    /** Spezifikation eines registrierten State-Tags (für UI-Labels), null falls unbekannt. */
+    fun specFor(tag: String): StateSpec? = stateRegistry[normalizeTag(tag)]
+
     /** Normalisiert Namens-Varianten (think_active, think-active) auf den registrierten Tag. */
     fun normalizeTag(tag: String): String {
         if (tag.isEmpty()) return tag
@@ -111,6 +116,20 @@ object ThinkModeState {
             Log.d(TAG, "State-Tag <${spec.tag}> erkannt -> Denkmodus ${if (thinkModeActive) "AKTIV" else "INAKTIV"}")
         }
         return changed
+    }
+
+    /**
+     * Setzt den State auf Normalmodus zurück. Wird bei JEDER neuen Nutzernachricht
+     * aufgerufen (siehe SendMessageUseCase): State-Wechsel gelten damit nur pro
+     * Nachricht. Sobald der Nutzer wieder selbst schreibt, ist der Zustand wieder
+     * "normal" (kein Denken) — das Modell schaltet den Denkmodus pro Nachricht neu.
+     */
+    fun resetForNewUserMessage() {
+        val wasActive = thinkModeActive || activeTag != "normal:mode"
+        setActiveTag("normal:mode", force = true)
+        if (wasActive) {
+            Log.i(TAG, "Neue Nutzernachricht -> State-Reset auf <normal:mode> (Denkmodus INAKTIV)")
+        }
     }
 
     private fun setActiveTag(tag: String, force: Boolean) {
@@ -165,8 +184,11 @@ object ThinkModeState {
             "3. Setze einen State-Tag nur ganz am ANFANG deiner Antwort, bevor du Text schreibst.\n" +
             "4. Aktiviere den Denkmodus NUR bei komplexen Aufgaben (Mathe, Logik, Code, mehrstufige Planung), " +
             "nicht bei Smalltalk oder einfachen Fragen.\n" +
-            "5. Der gewählte State bleibt aktiv, bis ein anderer State ihn verändert. " +
-            "Der aktuell aktive State steht am Ende des System-Prompts - wiederhole ihn nie.\n"
+            "5. Der State gilt NUR für DIESE eine Nachricht: bei der nächsten Nutzernachricht beginnt " +
+            "das Modell wieder im Normalmodus. Der aktuell aktive State steht am Ende des System-Prompts.\n" +
+            "6. WICHTIG: Steht am Ende '[AKTIVER STATE] Denkmodus: AKTIV', dann ist der Denkmodus bereits " +
+            "eingeschaltet — schreibe in dem Fall KEINEN <think:active>-Tag. Wechsle nur, wenn der " +
+            "angezeigte State nicht dem entspricht, was die Aufgabe braucht.\n"
         )
         sb.append("[AKTIVER STATE] Denkmodus: ${if (thinkModeActive) "AKTIV" else "INAKTIV"}\n")
         return sb.toString()

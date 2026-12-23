@@ -10,9 +10,18 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 
 /**
- * ChatEngine Implementation für eine Modell-Fallback-Kette (Chain).
- * Prüft Modell 1; schlägt es fehl, wird automatisch auf Modell 2 usw. zurückgegriffen.
- * Speichert zudem das erfolgreich ausgeführte Modell (lastSuccessfulModelInfo) zur Vererbung der Titelseinstellungen.
+ * ChatEngine-Implementierung für eine Modell-Fallback-Kette (Chain).
+ *
+ * Ablauf: Modell 1 wird probiert; schlägt es fehl, wird automatisch auf Modell 2 usw.
+ * zurückgefallen. Das erfolgreich ausgeführte Modell wird in [lastSuccessfulModelInfo]
+ * gemerkt (Vererbung der Titelseinstellungen).
+ *
+ * WICHTIG (Bugfix): Die Engines werden nur EINMAL pro Ketten-Instanz erzeugt (lazy Cache).
+ * Vorher wurde [getEngines] bei JEDER Chat-Anfrage neu aufgerufen — jeder
+ * [LlamaCppChatEngine]-Konstruktor lädt dabei sofort das Modell in den RAM und
+ * jeder [OllamaChatEngine]-Konstruktor setzt [com.example.jarvis.tools.ThinkModeState]
+ * global (was u. a. den Denkmodus-Aktiv-State zurücksetzt). Das erzeugte pro Anfrage
+ * einen Performance-Killer und konnte die Thinking-Capability verfälschen.
  */
 class ChainChatEngine(
     private val modelPaths: List<String>,
@@ -25,7 +34,18 @@ class ChainChatEngine(
     var lastSuccessfulModelInfo: ModelInfo? = null
         private set
 
-    private fun getEngines(): List<Triple<String, ModelInfo, ChatEngine>> {
+    /**
+     * Gebaut wird genau EINMAL (by lazy): Engine-Konstruktoren haben Seiteneffekte
+     * (RAM-Laden, globaler ThinkModeState) — daher dürfen sie nicht pro Anfrage
+     * neu erzeugt werden.
+     */
+    private val cachedEngines: List<Triple<String, ModelInfo, ChatEngine>> by lazy { buildEngines() }
+
+    /** Liefert die (einmalig gebauten) Engines der Kette in Konfigurationsreihenfolge. */
+    private fun getEngines(): List<Triple<String, ModelInfo, ChatEngine>> = cachedEngines
+
+    /** Baut aus den konfigurierten Pfaden die konkreten Engine-Instanzen (einmalig, siehe [cachedEngines]). */
+    private fun buildEngines(): List<Triple<String, ModelInfo, ChatEngine>> {
         return modelPaths.mapNotNull { path ->
             val info = modelInfoProvider(path)
             if (info != null) {
