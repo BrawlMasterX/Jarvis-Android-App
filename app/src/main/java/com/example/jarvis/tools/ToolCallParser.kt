@@ -19,8 +19,9 @@ data class ParsedToolCall(
  *
  * Tolerant gegenüber typischen Abweichungen kleiner lokaler Modelle:
  *  - Tag-Namen-Varianten: <set:title>, <set_title>, <set-title> werden normalisiert.
- *  - Parameter-Namen-Varianten: "title", "param", "params", "value", "name", "text" ...
- *    werden beim set:title-Tool auf den kanonischen Schlüssel "title" gemappt.
+ *  - Parameter-Namen-Varianten: "title", "query", "param", "params", "value", "name", "text" ...
+ *    werden — einheitlich für ALLE Tools — auf den kanonischen Schlüssel
+ *    "text" gemappt (siehe [ToolArgs]).
  *  - Schadhaftes JSON (fehlende Anführungszeichen, verwaiste Schließ-Tags) wird per
  *    Regex-Fallback extrahiert, statt den Call zu verwerfen.
  *  - Verschachtelte JSON-Objekte werden über balancierte Klammern präzise extrahiert.
@@ -104,23 +105,13 @@ object ToolCallParser {
     /** Ergebnis von [splitThinking]: getrennter Denkprozess und finale Antwort. */
     data class SplitThinking(val thinking: String, val answer: String)
 
-    /** Keys, die kleine Modelle anstelle von "title" für [SetTitleTool] verwenden. */
-    private val TITLE_KEY_ALIASES = setOf(
-        "title", "param", "params", "parameter", "value", "text", "name",
-        "newtitle", "new_title", "new-title", "chatname", "chat_title", "chat-title"
-    )
-
     // Hart kanonisierte Fallback-Tags, auch wenn die Registry (vorübergehend) leer ist.
     private val FALLBACK_KNOWN_TAGS = setOf("set:title", "set_title", "set-title", "web:search", "web_search", "web-search")
 
-    // Key-Value-Fallback für fehlerhaftes JSON (Anführungszeichen beliebig, Keys varianteneristisch)
-    private val TITLE_KEY_VALUE_REGEX = Regex(
-        """["']?(?:title|params?|value|text|name|new_?title)["']?\s*[:=]\s*["']?([^\x0A\x0D"',{}\[\]]+)["']?""",
-        RegexOption.IGNORE_CASE
-    )
-
-    private val QUERY_KEY_VALUE_REGEX = Regex(
-        """["']?query["']?\s*[:=]\s*["']?([^\x0A\x0D"',{}\[\]]+)["']?""",
+    // Key-Value-Fallback für fehlerhaftes JSON (Anführungszeichen beliebig, Keys variantentolerant).
+    // Einheitlich für ALLE Tools: jede tolerierte Alias-Variante wird auf den kanonischen Key gemappt.
+    private val UNIFIED_KEY_VALUE_REGEX = Regex(
+        """["']?(?:${ToolArgs.ACCEPTED_ALIASES.joinToString("|") { Regex.escape(it) }})["']?\s*[:=]\s*["']?([^\x0A\x0D"',{}\[\]]+)["']?""",
         RegexOption.IGNORE_CASE
     )
 
@@ -144,37 +135,16 @@ object ToolCallParser {
     }
 
     /**
-     * Extrahiert einen Titel aus beliebigen Tool-Args, egal unter welchem Key das
-     * Modell ihn liefert ("title", "param", "params", "value", ...).
+     * Extrahiert einen Wert aus beliebigen Tool-Args, egal unter welchem Key das
+     * Modell ihn liefert — einheitlich für alle Tools via [ToolArgs].
      */
-    fun extractTitleFromArgs(args: JSONObject?): String? {
-        if (args == null) return null
-        // Direkter Treffer auf einen Alias-Key (case-insensitive); verschachtelte Objekte werden durchsucht
-        for (key in args.keys()) {
-            if (TITLE_KEY_ALIASES.contains(key.lowercase().trim())) {
-                val value = args.opt(key)
-                if (value is JSONObject) {
-                    extractTitleFromArgs(value)?.let { return it }
-                } else {
-                    val asString = value?.toString()?.trim().orEmpty()
-                    if (asString.isNotBlank() && asString != "null") return asString
-                }
-            }
-        }
-        return null
-    }
-
-    /** Mapt die Args des set:title auf den kanonischen Schlüssel "title", falls ein Titel erkennbar ist. */
-    private fun canonicalizeTitleArgs(args: JSONObject?): JSONObject? {
-        val title = extractTitleFromArgs(args)
-        return if (title != null) JSONObject().put("title", title) else args
-    }
+    fun extractTitleFromArgs(args: JSONObject?): String? = ToolArgs.extractValue(args)
 
     /** Key-Value-Fallback für kaputtes JSON: liefert kanonische Args oder null. */
-    private fun argsFromKeyValues(json: String, pattern: Regex, canonicalKey: String): JSONObject? {
-        val match = pattern.find(json) ?: return null
+    private fun argsFromKeyValues(json: String): JSONObject? {
+        val match = UNIFIED_KEY_VALUE_REGEX.find(json) ?: return null
         val value = match.groupValues[1].trim()
-        return if (value.isNotBlank()) JSONObject().put(canonicalKey, value) else null
+        return if (value.isNotBlank()) JSONObject().put(ToolArgs.CANONICAL_KEY, value) else null
     }
 
     /**
@@ -298,19 +268,16 @@ object ToolCallParser {
                 null
             }
 
-            // Fallback-Extraktion, falls JSONObject() bei fehlerhaft formatierter KI-Ausgabe fehlschlägt
+            // Fallback-Extraktion, falls JSONObject() bei fehlerhaft formatierter KI-Ausgabe fehlschlägt.
+            // Einheitlich für alle Tools: unified Regex + kanonischer Key "text".
             if (jsonArgs == null) {
-                jsonArgs = when (tag) {
-                    "set:title" -> argsFromKeyValues(jsonContent, TITLE_KEY_VALUE_REGEX, "title")
-                    "web:search" -> argsFromKeyValues(jsonContent, QUERY_KEY_VALUE_REGEX, "query")
-                    else -> null
-                }
+                jsonArgs = argsFromKeyValues(jsonContent)
             }
 
-            // Titel-Args kanonisieren: akzeptiert title/param/params/value/... als Key
-            if (tag == "set:title") {
-                jsonArgs = canonicalizeTitleArgs(jsonArgs)
-            }
+            // Args kanonisieren: einheitlicher Schlüssel "text" für ALLE Tools.
+            // Wird kein Wert erkannt, bleiben die Original-Args stehen — das Tool
+            // gibt dann eine korrigierende Fehlermeldung ans Modell zurück.
+            jsonArgs = ToolArgs.canonicalize(jsonArgs)
 
             result.add(
                 ParsedToolCall(
@@ -338,12 +305,12 @@ object ToolCallParser {
                     .replace(Regex("""["']?\s*\}?\s*$"""), "")
                     .trim()
                 if (rawVal.isNotBlank() && rawVal.length <= 60) {
-                    val fallbackJsonArgs = try { JSONObject().put("title", rawVal) } catch (_: Exception) { null }
+                    val fallbackJsonArgs = try { JSONObject().put(ToolArgs.CANONICAL_KEY, rawVal) } catch (_: Exception) { null }
                     if (fallbackJsonArgs != null) {
                         result.add(
                             ParsedToolCall(
                                 tag = "set:title",
-                                jsonContent = "{\"title\":\"$rawVal\"}",
+                                jsonContent = "{\"${ToolArgs.CANONICAL_KEY}\":\"$rawVal\"}",
                                 jsonArgs = fallbackJsonArgs,
                                 fullMatchedText = titleMatch.value,
                                 startIndex = titleMatch.range.first,

@@ -24,20 +24,20 @@ object ToolPromptBuilder {
         sb.append("\n\n---\nWERKZEUGE:\n")
 
         for (spec in tools) {
-            sb.append("- <${spec.tag}>{\"query\":\"suchbegriff\"}</${spec.tag}> — ${spec.description}\n")
+            sb.append("- <${spec.tag}>{\"${ToolArgs.CANONICAL_KEY}\":\"...\"}</${spec.tag}> — ${spec.description}\n")
         }
 
         sb.append(
             "\nREGELN FÜR WERKZEUGE:\n" +
             "1. Nutze das <web:search>-Tool NUR dann, wenn der Benutzer ausdrücklich nach aktuellen Nachrichten, Live-Informationen oder einer Websuche fragt.\n" +
             "2. Verwende KEINE Tools bei normalen Unterhaltungen, Begrüßungen, Erklärungen oder allgemeinem Wissen.\n" +
-            "3. Format für Tool-Aufrufe (falls erforderlich):\n" +
-            "   <web:search>{\"query\":\"Suchbegriff\"}</web:search>\n" +
+            "3. Format für Tool-Aufrufe (falls erforderlich) — IMMER GENAU SO, mit gültigem JSON und dem Schlüssel \"${ToolArgs.CANONICAL_KEY}\":\n" +
+            "   <web:search>{\"${ToolArgs.CANONICAL_KEY}\":\"Suchbegriff\"}</web:search>\n" +
             "4. Antworte ansonsten direkt, natürlich und auf Deutsch in eigenen Worten.\n"
         )
 
         if (includeTitleInstruction) {
-            sb.append("5. Setze ganz am Ende der finalen Antwort den Chat-Titel: <set:title>{\"title\":\"Dein Titel\"}</set:title>\n")
+            sb.append("5. Setze ganz am Ende der finalen Antwort den Chat-Titel — gleiches JSON-Format wie beim Websuchen: <set:title>{\"${ToolArgs.CANONICAL_KEY}\":\"Dein Titel\"}</set:title>\n")
         }
 
         // State-Tag-Anleitung (Denk-Modus-Steuerung) nur bei Thinking-fähigen Modellen.

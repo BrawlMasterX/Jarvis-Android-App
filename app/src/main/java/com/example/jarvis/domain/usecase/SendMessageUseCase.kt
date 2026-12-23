@@ -16,6 +16,7 @@ import com.example.jarvis.domain.toolcall.ToolCallRecord
 import com.example.jarvis.domain.toolcall.ToolCallStatus
 import com.example.jarvis.tools.ParsedToolCall
 import com.example.jarvis.tools.ThinkModeState
+import com.example.jarvis.tools.ToolArgs
 import com.example.jarvis.tools.ToolCallParser
 import com.example.jarvis.tools.ToolContext
 import com.example.jarvis.tools.ToolPromptBuilder
@@ -314,8 +315,9 @@ class SendMessageUseCase @Inject constructor(
                 onSessionUpdated()
                 Log.d(TAG, "Iteration $iteration beendet. Stream-Länge: ${accumulatedText.length}, Denken-Länge: ${accumulatedThinking.length}, Denkmodus-State: ${if (ThinkModeState.thinkModeActive) "AN" else "AUS"}")
 
+                // Hinweis: Calls mit kaputten Args werden hier NICHT verworfen —
+                // ihr Fehler-Feedback geht der KI als ERROR-Record zurück (Self-Correction).
                 val executableCalls = ToolCallParser.parseAllToolCalls(accumulatedText)
-                    .filter { it.jsonArgs != null }
                 Log.d(TAG, "Gefundene Tool-Calls außerhalb von Gedankengängen: ${executableCalls.map { it.tag }}")
 
                 if (executableCalls.isEmpty()) {
@@ -359,7 +361,9 @@ class SendMessageUseCase @Inject constructor(
                     isLoading = true
                 ))
 
-                val dataCalls = newRecords.filter { it.tag != "set:title" }
+                // Daten-Calls sowie TITEL-FEHLER werden mitgenommen: Fehler-Feedback
+                // soll die KI erreichen, damit sie ihren Fehler korrigiert.
+                val dataCalls = newRecords.filter { it.tag != "set:title" || it.status != ToolCallStatus.SUCCESS }
                 keepLooping = dataCalls.isNotEmpty() && iteration < MAX_TOOL_ITERATIONS
 
                 if (keepLooping) {
@@ -502,13 +506,27 @@ class SendMessageUseCase @Inject constructor(
         val startedAt = System.currentTimeMillis()
         val tool = ToolRegistry.getTool(call.tag)
 
-        if (tool == null || call.jsonArgs == null) {
-            Log.w(TAG, "Tool <${call.tag}> nicht registriert oder Args fehlten")
+        if (tool == null) {
+            Log.w(TAG, "Tool <${call.tag}> nicht registriert")
             return ToolCallRecord(
                 tag = call.tag,
                 args = call.jsonContent,
                 status = ToolCallStatus.SKIPPED,
                 result = "Tool nicht verfügbar",
+                startedAt = startedAt,
+                finishedAt = System.currentTimeMillis()
+            )
+        }
+
+        if (call.jsonArgs == null) {
+            // Kaputtes JSON der KI: korrigierende Fehlermeldung ans Modell zurückgeben,
+            // damit die KI ihren Fehler im nächsten Durchlauf merkt und korrigiert.
+            Log.w(TAG, "Ungültige Argumente für Tool <${call.tag}>: ${call.jsonContent}")
+            return ToolCallRecord(
+                tag = call.tag,
+                args = call.jsonContent,
+                status = ToolCallStatus.ERROR,
+                result = ToolArgs.invalidArgsFeedback(call.tag),
                 startedAt = startedAt,
                 finishedAt = System.currentTimeMillis()
             )
@@ -543,20 +561,29 @@ class SendMessageUseCase @Inject constructor(
      */
     private fun buildToolResultContext(records: List<ToolCallRecord>): String {
         val sb = StringBuilder()
-        val dataRecords = records.filter { it.tag != "set:title" }
-        for (record in dataRecords) {
+        var hasError = false
+        for (record in records) {
             sb.append("[Suchergebnis <${record.tag}>]:\n")
             if (record.status == ToolCallStatus.SUCCESS) {
                 val res = record.result.orEmpty().take(1200)
                 sb.append(res)
             } else {
+                hasError = true
                 sb.append("Fehler (${record.status}): ${record.result}")
             }
             sb.append("\n\n")
         }
-        sb.append(
-            "WICHTIGE ANWEISUNG: Beantworte die Frage des Nutzers auf Basis dieser Suchergebnisse SOFORT, kurz und präzise (maximal 2-3 Sätze). Gib direkt die gesuchte Information an."
-        )
+        if (hasError) {
+            sb.append(
+                "WICHTIGE ANWEISUNG: Mindestens ein Tool-Aufruf war fehlerhaft (siehe oben). " +
+                "Korrigiere die Argumente zu gültigem JSON mit genau diesem Format und wiederhole den Aufruf: " +
+                "<tool>{\"${ToolArgs.CANONICAL_KEY}\":\"...\"}</tool>"
+            )
+        } else {
+            sb.append(
+                "WICHTIGE ANWEISUNG: Beantworte die Frage des Nutzers auf Basis dieser Suchergebnisse SOFORT, kurz und präzise (maximal 2-3 Sätze). Gib direkt die gesuchte Information an."
+            )
+        }
         return sb.toString()
     }
 

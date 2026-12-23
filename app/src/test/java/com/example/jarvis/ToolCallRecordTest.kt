@@ -71,7 +71,7 @@ class ToolCallRecordTest {
         assertTrue(calls.isNotEmpty())
         val titleCall = calls.first { it.tag == "set:title" }
         assertNotNull(titleCall.jsonArgs)
-        assertEquals("Kaputt", titleCall.jsonArgs?.optString("title"))
+        assertEquals("Kaputt", titleCall.jsonArgs?.optString("text"))
     }
 
     @Test

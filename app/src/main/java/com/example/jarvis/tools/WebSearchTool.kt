@@ -11,6 +11,10 @@ import java.net.URLEncoder
 /**
  * Allgemeine Websuche über DuckDuckGo HTML.
  * Bietet schnelle, präzise Suchergebnisse für beliebige Anfragen.
+ *
+ * Nutzt — wie alle Tools — denselben kanonischen Argument-Schlüssel "text"
+ * (siehe [ToolArgs]); Key-Varianten der KI (query, title, value, ...) werden
+ * tolerant gemappt. Ungültige Argumente werfen mit korrigierender Fehlermeldung.
  */
 class WebSearchTool : Tool {
 
@@ -19,21 +23,22 @@ class WebSearchTool : Tool {
     override val tag: String = "web:search"
     override val description: String = "Durchsucht das Internet nach aktuellen Informationen (Wetter, Nachrichten, Ereignisse, Daten, Fakten)."
     override val parameters: Map<String, Any> = mapOf(
-        "query" to mapOf(
+        ToolArgs.CANONICAL_KEY to mapOf(
             "type" to "string",
             "description" to "Die präzise Suchanfrage für das Internet"
         )
     )
 
     override suspend fun execute(args: JSONObject, context: ToolContext): String {
-        val rawQuery = try { args.optString("query", "") } catch (_: Throwable) { "" } ?: ""
-        val query = rawQuery.trim()
+        val query = (ToolArgs.extractValue(args) ?: "").trim()
         Log.d(TAG, "WebSearchTool.execute aufgerufen mit query='$query'")
 
         if (query.isBlank()) {
-            val err = "Fehler: Parameter 'query' fehlt oder ist leer."
+            // Korrigierende Fehlermeldung: wird als ERROR-Record an das Modell
+            // zurückgespielt, damit die KI ihren Fehler merkt und korrigiert.
+            val err = ToolArgs.invalidArgsFeedback(tag)
             Log.w(TAG, err)
-            return err
+            throw IllegalArgumentException(err)
         }
 
         return withContext(Dispatchers.IO) {

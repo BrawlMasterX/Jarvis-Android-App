@@ -24,7 +24,7 @@ class ToolCallParserToleranceTest {
 
         assertEquals(1, calls.size)
         assertEquals("set:title", calls.first().tag)
-        assertEquals("Kandel Wetter", calls.first().jsonArgs?.optString("title"))
+        assertEquals("Kandel Wetter", calls.first().jsonArgs?.optString("text"))
     }
 
     @Test
@@ -34,7 +34,7 @@ class ToolCallParserToleranceTest {
 
         assertEquals(1, calls.size)
         assertEquals("set:title", calls.first().tag)
-        assertEquals("Wettervorhersage", calls.first().jsonArgs?.optString("title"))
+        assertEquals("Wettervorhersage", calls.first().jsonArgs?.optString("text"))
     }
 
     @Test
@@ -44,7 +44,7 @@ class ToolCallParserToleranceTest {
 
         assertEquals(1, calls.size)
         assertEquals("set:title", calls.first().tag)
-        assertEquals("Kandel Wetter", calls.first().jsonArgs?.optString("title"))
+        assertEquals("Kandel Wetter", calls.first().jsonArgs?.optString("text"))
     }
 
     @Test
@@ -54,7 +54,7 @@ class ToolCallParserToleranceTest {
 
         assertEquals(1, calls.size)
         assertEquals("set:title", calls.first().tag)
-        assertEquals("Kandel Wetter", calls.first().jsonArgs?.optString("title"))
+        assertEquals("Kandel Wetter", calls.first().jsonArgs?.optString("text"))
     }
 
     @Test
@@ -63,7 +63,7 @@ class ToolCallParserToleranceTest {
         val calls = ToolCallParser.parseAllToolCalls(text)
 
         assertEquals(1, calls.size)
-        assertEquals("Kandel Wetter", calls.first().jsonArgs?.optString("title"))
+        assertEquals("Kandel Wetter", calls.first().jsonArgs?.optString("text"))
     }
 
     @Test
@@ -110,7 +110,7 @@ class ToolCallParserToleranceTest {
         val call = calls.first()
         assertEquals("web:search", call.tag)
         assertNotNull(call.jsonArgs)
-        assertEquals("Android", call.jsonArgs?.optString("query"))
+        assertEquals("Android", call.jsonArgs?.optString("text"))
         assertNotNull(call.jsonArgs?.optJSONObject("options"))
         assertEquals("de", call.jsonArgs?.optJSONObject("options")?.optString("lang"))
     }
@@ -133,7 +133,7 @@ class ToolCallParserToleranceTest {
         assertEquals(1, calls.size)
         assertEquals("set:title", calls.first().tag)
         assertNotNull(calls.first().jsonArgs)
-        assertEquals("Kandel Wetter", calls.first().jsonArgs?.optString("title"))
+        assertEquals("Kandel Wetter", calls.first().jsonArgs?.optString("text"))
     }
 
     @Test
