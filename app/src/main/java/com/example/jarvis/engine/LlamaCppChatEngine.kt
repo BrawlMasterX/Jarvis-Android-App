@@ -52,7 +52,8 @@ class LlamaCppChatEngine(
     override suspend fun generateResponse(messages: List<ChatMessage>): String = withContext(Dispatchers.IO) {
         try {
             val prompt = constructPrompt(messages)
-            nativeChat(modelPath, prompt)
+            val thinkingActive = ThinkModeState.modelSupportsThinking && ThinkModeState.thinkModeActive
+            nativeChat(modelPath, prompt, disableThinking = !thinkingActive)
         } catch (e: Exception) {
             Log.e(TAG, "Error during native chat", e)
             "Error: ${e.message}"
@@ -61,6 +62,9 @@ class LlamaCppChatEngine(
 
     override fun generateResponseStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> = callbackFlow {
         val prompt = constructPrompt(messages)
+        val thinkingActive = ThinkModeState.modelSupportsThinking && ThinkModeState.thinkModeActive
+        val disableThinking = !thinkingActive
+
         val callback = object : TokenCallback {
             override fun onToken(token: Any) {
                 val decoded = when (token) {
@@ -81,7 +85,7 @@ class LlamaCppChatEngine(
         }
 
         try {
-            nativeChatStream(modelPath, prompt, callback)
+            nativeChatStream(modelPath, prompt, callback, disableThinking)
         } catch (e: Exception) {
             close(e)
         }
@@ -181,8 +185,8 @@ class LlamaCppChatEngine(
         }
     }
 
-    private external fun nativeChat(modelPath: String, prompt: String): String
-    private external fun nativeChatStream(modelPath: String, prompt: String, callback: TokenCallback)
+    private external fun nativeChat(modelPath: String, prompt: String, disableThinking: Boolean): String
+    private external fun nativeChatStream(modelPath: String, prompt: String, callback: TokenCallback, disableThinking: Boolean)
 
     /** Laedt das Modell sofort wirklich in den RAM (llama_model_load_from_file). */
     private external fun nativeEnsureModelLoaded(modelPath: String): Boolean

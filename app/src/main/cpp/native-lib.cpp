@@ -108,12 +108,56 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     return JNI_VERSION_1_6;
 }
 
+static void add_thinking_logit_bias_if_disabled(
+        llama_sampler* smpl,
+        const llama_vocab* vocab,
+        bool disableThinking) {
+
+    if (!disableThinking || vocab == nullptr || smpl == nullptr) return;
+
+    const char* think_tags[] = {
+        "<think>", " <think>", "\n<think>",
+        "<thought>", " <thought>", "\n<thought>",
+        "<reasoning>", " <reasoning>", "\n<reasoning>"
+    };
+
+    std::vector<llama_token> banned_tokens;
+    for (const char* tag : think_tags) {
+        auto tag_len = static_cast<int32_t>(strlen(tag));
+        int n_tokens = -llama_tokenize(vocab, tag, tag_len, nullptr, 0, false, false);
+        if (n_tokens > 0) {
+            std::vector<llama_token> tok_buf(n_tokens);
+            int count = llama_tokenize(vocab, tag, tag_len, tok_buf.data(), static_cast<int32_t>(tok_buf.size()), false, false);
+            for (int t = 0; t < count; ++t) {
+                if (tok_buf[t] > 0) {
+                    banned_tokens.push_back(tok_buf[t]);
+                }
+            }
+        }
+    }
+
+    std::sort(banned_tokens.begin(), banned_tokens.end());
+    banned_tokens.erase(std::unique(banned_tokens.begin(), banned_tokens.end()), banned_tokens.end());
+
+    if (!banned_tokens.empty()) {
+        std::vector<llama_logit_bias> biases;
+        biases.reserve(banned_tokens.size());
+        for (llama_token id : banned_tokens) {
+            biases.push_back({ id, -10000.0f });
+        }
+        int32_t n_vocab = llama_vocab_n_tokens(vocab);
+        llama_sampler_chain_add(smpl, llama_sampler_init_logit_bias(n_vocab, static_cast<int32_t>(biases.size()), biases.data()));
+        LOGI("Denk-Modus deaktiviert: %zu Think-Tokens im Sampler gesperrt (Logit-Bias -10000)", biases.size());
+    }
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChat(
         JNIEnv* env,
         jobject /* this */,
         jstring modelPath,
-        jstring prompt) {
+        jstring prompt,
+        jboolean disableThinking) {
 
     const char* nativeModelPath = env->GetStringUTFChars(modelPath, nullptr);
     const char* nativePrompt = env->GetStringUTFChars(prompt, nullptr);
@@ -229,6 +273,7 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChat(
     // Sampling chain init
     auto sparams = llama_sampler_chain_default_params();
     llama_sampler* smpl = llama_sampler_chain_init(sparams);
+    add_thinking_logit_bias_if_disabled(smpl, vocab, disableThinking);
     llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
     llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.95f, 1));
     llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.7f));
@@ -272,7 +317,8 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
         jobject /* this */,
         jstring modelPath,
         jstring prompt,
-        jobject callback) {
+        jobject callback,
+        jboolean disableThinking) {
 
     if (callback == nullptr) return;
 
@@ -416,6 +462,7 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
     // Sampling chain init
     auto sparams = llama_sampler_chain_default_params();
     llama_sampler* smpl = llama_sampler_chain_init(sparams);
+    add_thinking_logit_bias_if_disabled(smpl, vocab, disableThinking);
     llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
     llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.95f, 1));
     llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.7f));

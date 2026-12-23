@@ -22,30 +22,27 @@ object ToolPromptBuilder {
         val sb = StringBuilder()
 
         if (!thinkingActive) {
-            sb.append("\n\nWICHTIGE REGEL: Antworte direkt, präzise und OHNE Denkprozess oder <think>-Tags.\n")
+            sb.append("\n\nWICHTIG: Antworte direkt und präzise OHNE <think>-Tags oder Denkprozess.")
         }
 
         if (tools.isNotEmpty() || includeTitleInstruction || stateInstructions.isNotEmpty()) {
-            sb.append("\n---\nWERKZEUGE:\n")
+            sb.append("\n\nWERKZEUGE:\n")
 
             for (spec in tools) {
                 sb.append("- <${spec.tag}>{\"${ToolArgs.CANONICAL_KEY}\":\"...\"}</${spec.tag}> — ${spec.description}\n")
             }
 
             sb.append(
-                "\nREGELN FÜR WERKZEUGE:\n" +
-                "1. Nutze das <web:search>-Tool NUR dann, wenn der Benutzer ausdrücklich nach aktuellen Nachrichten, Live-Informationen oder einer Websuche fragt.\n" +
-                "2. Verwende KEINE Tools bei normalen Unterhaltungen, Begrüßungen, Erklärungen oder allgemeinem Wissen.\n" +
-                "3. Format für Tool-Aufrufe (falls erforderlich) — IMMER GENAU SO, mit gültigem JSON und dem Schlüssel \"${ToolArgs.CANONICAL_KEY}\":\n" +
-                "   <web:search>{\"${ToolArgs.CANONICAL_KEY}\":\"Suchbegriff\"}</web:search>\n" +
-                "4. Antworte ansonsten direkt, natürlich und auf Deutsch in eigenen Worten.\n"
+                "Regel: Nutze <web:search> nur bei explizitem Suchwunsch. Format: <web:search>{\"${ToolArgs.CANONICAL_KEY}\":\"Suchbegriff\"}</web:search>\n"
             )
 
             if (includeTitleInstruction) {
-                sb.append("5. Setze ganz am Ende der finalen Antwort den Chat-Titel — gleiches JSON-Format wie beim Websuchen: <set:title>{\"${ToolArgs.CANONICAL_KEY}\":\"Dein Titel\"}</set:title>\n")
+                sb.append("Format für Titel am Ende: <set:title>{\"${ToolArgs.CANONICAL_KEY}\":\"Titel\"}</set:title>\n")
             }
 
-            sb.append(stateInstructions)
+            if (stateInstructions.isNotBlank()) {
+                sb.append(stateInstructions)
+            }
         }
 
         return sb.toString()

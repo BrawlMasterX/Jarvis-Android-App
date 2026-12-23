@@ -150,13 +150,15 @@ class SendMessageUseCase @Inject constructor(
         }
 
         // 3. Working Context für das LLM aufbauen (System-Prompt + bereinigte History)
+        val basePersona = "Du bist Jarvis, ein intelligenter KI-Assistent. Antworte immer präzise, freundlich und auf Deutsch."
         val toolInstructions = ToolPromptBuilder.buildInstructions(
             includeTitleInstruction = isFirstMessage,
             // State-Tag-Anleitung (z. B. <think:active>) nur für Thinking-fähige Modelle,
             // sonst gilt immer /no_think bzw. think=false.
             enableThinking = ThinkModeState.modelSupportsThinking
         )
-        val workingContext = buildWorkingContext(currentSession, toolInstructions)
+        val fullSystemPrompt = "$basePersona$toolInstructions"
+        val workingContext = buildWorkingContext(currentSession, fullSystemPrompt)
 
         val toolContext = ToolContext(
             sessionId = currentSession.id,
@@ -203,9 +205,10 @@ class SendMessageUseCase @Inject constructor(
                         includeTitleInstruction = isFirstMessage,
                         enableThinking = ThinkModeState.modelSupportsThinking
                     )
-                    if (freshInstructions.isNotBlank()) {
+                    val freshSystemPrompt = "$basePersona$freshInstructions"
+                    if (freshSystemPrompt.isNotBlank()) {
                         workingContext[0] = ChatMessage(
-                            text = freshInstructions.trim(),
+                            text = freshSystemPrompt.trim(),
                             isUser = false,
                             senderName = "System"
                         )
