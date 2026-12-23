@@ -6,7 +6,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.widget.Toast
-import com.example.jarvis.engine.ChainChatEngine
 import com.example.jarvis.engine.ChatEngine
 import com.example.jarvis.engine.ChatStreamEvent
 import com.example.jarvis.engine.LlamaCppChatEngine
@@ -24,7 +23,7 @@ import kotlinx.coroutines.flow.flow
 import java.io.File
 
 /**
- * Zentrale Verwaltung aller KI-Modelle (lokal, Ollama, Jarvis PC, Chain, Simulation).
+ * Zentrale Verwaltung aller KI-Modelle (lokal, Ollama, Simulation).
  *
  * Aufgaben:
  *  - Persistenz: Modell-Metadaten in SharedPreferences, Chat-Modelle als Dateipfade.
@@ -118,8 +117,6 @@ class ModelManager(private val context: Context) {
         return when (modelInfo) {
             is ModelInfo.Local -> LlamaCppChatEngine(modelInfo.path, enableThinking = modelInfo.supportsThinking)
             is ModelInfo.Ollama -> OllamaChatEngine(rawUrl = modelInfo.url, modelName = modelInfo.modelName, apiKey = null, enableThinking = modelInfo.supportsThinking)
-            is ModelInfo.JarvisPc -> OllamaChatEngine(rawUrl = modelInfo.url, modelName = null, apiKey = null, enableThinking = modelInfo.supportsThinking)
-            is ModelInfo.Chain -> ChainChatEngine(modelInfo.modelPaths) { path: String -> getModelInfoForPath(path) }
             is ModelInfo.Simulation -> SimulatedChatEngine()
         }
     }
@@ -132,8 +129,7 @@ class ModelManager(private val context: Context) {
         supportsVision: Boolean,
         supportsThinking: Boolean = false,
         remoteUrl: String? = null,
-        remoteModelName: String? = null,
-        chainPaths: List<String>? = null
+        remoteModelName: String? = null
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val key = path.hashCode().toString()
@@ -157,30 +153,6 @@ class ModelManager(private val context: Context) {
                     supportsVision = supportsVision,
                     supportsThinking = supportsThinking
                 )
-                is ModelInfo.JarvisPc -> modelInfo.copy(
-                    customName = customName?.ifBlank { null },
-                    url = remoteUrl ?: modelInfo.url,
-                    description = description?.ifBlank { null },
-                    supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision,
-                    supportsThinking = supportsThinking
-                )
-                is ModelInfo.Chain -> {
-                    val newPaths = chainPaths ?: modelInfo.modelPaths
-                    val firstModelInfo = if (newPaths.isNotEmpty()) getModelInfoForPath(newPaths.first()) else null
-                    val tFiles = firstModelInfo?.supportsFileUploads ?: modelInfo.supportsFileUploads
-                    val tVision = firstModelInfo?.supportsVision ?: modelInfo.supportsVision
-                    val tThinking = firstModelInfo?.supportsThinking ?: modelInfo.supportsThinking
-
-                    modelInfo.copy(
-                        customName = customName?.ifBlank { null },
-                        description = description?.ifBlank { null },
-                        modelPaths = newPaths,
-                        supportsFileUploads = tFiles,
-                        supportsVision = tVision,
-                        supportsThinking = tThinking
-                    )
-                }
                 is ModelInfo.Simulation -> modelInfo
             }
             updated.saveToPrefs(prefs, key)
@@ -194,18 +166,16 @@ class ModelManager(private val context: Context) {
     }
 
     /**
-     * Speichert ein Remote / Link KI-Modell (z. B. Ollama / Jarvis PC).
+     * Speichert ein Remote / Ollama-Modell.
      */
     suspend fun saveRemoteModel(
         url: String,
         remoteModelName: String? = null,
         customName: String? = null,
-        apiKey: String? = null,
         description: String? = null,
         supportsFileUploads: Boolean = false,
         supportsVision: Boolean = false,
-        supportsThinking: Boolean = false,
-        modelType: String = "ollama"
+        supportsThinking: Boolean = false
     ): Boolean = withContext(Dispatchers.IO) {
         _isLoading.value = true
         try {
@@ -221,30 +191,17 @@ class ModelManager(private val context: Context) {
 
             val name = if (!customName.isNullOrBlank()) customName else if (!remoteModelName.isNullOrBlank()) remoteModelName else cleanUrl
 
-            val modelInfo: ModelInfo = if (modelType == "jarvisPC") {
-                ModelInfo.JarvisPc(
-                    id = remoteId,
-                    name = name,
-                    customName = customName,
-                    url = cleanUrl,
-                    description = description,
-                    supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision,
-                    supportsThinking = supportsThinking
-                )
-            } else {
-                ModelInfo.Ollama(
-                    id = remoteId,
-                    name = name,
-                    customName = customName,
-                    url = cleanUrl,
-                    modelName = remoteModelName,
-                    description = description,
-                    supportsFileUploads = supportsFileUploads,
-                    supportsVision = supportsVision,
-                    supportsThinking = supportsThinking
-                )
-            }
+            val modelInfo: ModelInfo = ModelInfo.Ollama(
+                id = remoteId,
+                name = name,
+                customName = customName,
+                url = cleanUrl,
+                modelName = remoteModelName,
+                description = description,
+                supportsFileUploads = supportsFileUploads,
+                supportsVision = supportsVision,
+                supportsThinking = supportsThinking
+            )
 
             modelInfo.saveToPrefs(prefs, key)
 
@@ -264,69 +221,6 @@ class ModelManager(private val context: Context) {
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save remote model", e)
-            false
-        } finally {
-            _isLoading.value = false
-        }
-    }
-
-    /**
-     * Speichert ein Modell-Ketten-Modell (Fallback-Kette).
-     */
-    suspend fun saveChainModel(
-        modelPaths: List<String>,
-        customName: String? = null,
-        description: String? = null
-    ): Boolean = withContext(Dispatchers.IO) {
-        _isLoading.value = true
-        try {
-            if (modelPaths.isEmpty()) {
-                _isLoading.value = false
-                return@withContext false
-            }
-
-            val firstModelPath = modelPaths.firstOrNull()
-            val firstModelInfo = if (firstModelPath != null) getModelInfoForPath(firstModelPath) else null
-
-            val supportsFileUploads = firstModelInfo?.supportsFileUploads ?: false
-            val supportsVision = firstModelInfo?.supportsVision ?: false
-            val supportsThinking = firstModelInfo?.supportsThinking ?: false
-
-            val chainId = "chain_${System.currentTimeMillis()}"
-            val key = chainId.hashCode().toString()
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-            val name = if (!customName.isNullOrBlank()) customName else "Modell-Kette (${modelPaths.size})"
-
-            val modelInfo = ModelInfo.Chain(
-                id = chainId,
-                name = name,
-                customName = customName,
-                modelPaths = modelPaths,
-                description = description,
-                supportsFileUploads = supportsFileUploads,
-                supportsVision = supportsVision,
-                supportsThinking = supportsThinking
-            )
-
-            modelInfo.saveToPrefs(prefs, key)
-
-            val allModels = prefs.getStringSet(KEY_ALL_MODELS, emptySet())?.toMutableSet() ?: mutableSetOf()
-            allModels.add(chainId)
-            prefs.edit()
-                .putStringSet(KEY_ALL_MODELS, allModels)
-                .putString(KEY_LAST_MODEL_PATH, chainId)
-                .apply()
-
-            localModelPath = chainId
-            chatEngine = createEngineForModel(modelInfo)
-            _currentModel.value = modelInfo
-            refreshAvailableModels()
-            resetInactivityTimer()
-            Log.d(TAG, "Chain model saved and switched: $chainId")
-            true
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to save chain model", e)
             false
         } finally {
             _isLoading.value = false
@@ -425,8 +319,7 @@ class ModelManager(private val context: Context) {
                 .remove("meta_thinking_$key")
                 .remove("meta_files_$key")
                 .remove("meta_vision_$key")
-                // Bugfix: Auch Typ-Marker und Ketten-Pfade mit löschen, sonst bleiben
-                // verwaiste Metadaten in den Preferences zurück (insbes. meta_chain_paths).
+                // Alt-Daten bereinigen: verwaiste Metadaten früherer Versionen (insbes. Ketten-Pfade).
                 .remove("meta_model_type_$key")
                 .remove("meta_chain_paths_$key")
                 .apply()

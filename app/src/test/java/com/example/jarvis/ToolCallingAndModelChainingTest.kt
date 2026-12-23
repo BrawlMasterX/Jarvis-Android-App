@@ -1,6 +1,5 @@
 package com.example.jarvis
 
-import com.example.jarvis.engine.ChainChatEngine
 import com.example.jarvis.tools.SetTitleTool
 import com.example.jarvis.tools.Tool
 import com.example.jarvis.tools.ToolCallParser
@@ -117,29 +116,6 @@ class ToolCallingAndModelChainingTest {
 
             customSetTitle.execute(JSONObject(), context)
             assertEquals("Kotlin Android Dev", updatedTitle)
-        }
-    }
-
-    @Test
-    fun testChainChatEngineFallbackExecution() {
-        runBlocking {
-            val simulationModel1 = ModelInfo.Simulation
-            val simulationModel2 = ModelInfo.Simulation
-
-            val testChainEngine = ChainChatEngine(
-                modelPaths = listOf("sim_1", "sim_2"),
-                modelInfoProvider = { path ->
-                    when (path) {
-                        "sim_1" -> simulationModel1
-                        "sim_2" -> simulationModel2
-                        else -> null
-                    }
-                }
-            )
-
-            val messages = listOf(ChatMessage(text = "Hallo AI", isUser = true))
-            val response = testChainEngine.generateResponse(messages)
-            assertTrue(response.isNotBlank())
         }
     }
 }

@@ -13,7 +13,7 @@ enum class ModelEngineState {
     UNLOADED,   // Grauer Punkt: Nicht im RAM (wird bei nächster Nachricht geladen)
     LOADING,    // Gelber Punkt: Wird in den RAM/VRAM geladen
     LOADED,     // Grüner Punkt: Modell ist aktiv im RAM/VRAM geladen
-    REMOTE,     // Blauer Punkt: Remote Server (Ollama / Jarvis PC)
+    REMOTE,     // Blauer Punkt: Remote Server (Ollama)
     SIMULATION  // Violetter/Grauer Punkt: Simulations-Modus
 }
 
@@ -58,7 +58,7 @@ sealed class ModelInfo {
         get() = this is Simulation
 
     val isRemote: Boolean
-        get() = this is Ollama || this is JarvisPc
+        get() = this is Ollama
 
     val formattedDate: String
         get() {
@@ -144,35 +144,6 @@ sealed class ModelInfo {
                         addedDate = addedDate
                     )
                 }
-                "jarvisPC" -> {
-                    val remoteUrl = prefs.getString("meta_remote_url_$key", "") ?: ""
-                    JarvisPc(
-                        id = path,
-                        name = customName ?: "Jarvis PC",
-                        customName = customName,
-                        url = remoteUrl,
-                        description = description,
-                        supportsFileUploads = supportsFileUploads,
-                        supportsVision = supportsVision,
-                        supportsThinking = supportsThinking,
-                        addedDate = addedDate
-                    )
-                }
-                "chain" -> {
-                    val chainPathsStr = prefs.getString("meta_chain_paths_$key", "") ?: ""
-                    val modelPaths = chainPathsStr.split(",").filter { it.isNotBlank() }
-                    Chain(
-                        id = path,
-                        name = customName ?: "Modell-Kette (${modelPaths.size})",
-                        customName = customName,
-                        modelPaths = modelPaths,
-                        description = description,
-                        supportsFileUploads = supportsFileUploads,
-                        supportsVision = supportsVision,
-                        supportsThinking = supportsThinking,
-                        addedDate = addedDate
-                    )
-                }
                 else -> null
             }
         }
@@ -219,50 +190,6 @@ sealed class ModelInfo {
             prefs.edit()
                 .putString("meta_remote_url_$key", url)
                 .putString("meta_remote_model_$key", modelName)
-                .apply()
-        }
-    }
-
-    data class JarvisPc(
-        override val id: String,
-        override val name: String,
-        override val customName: String? = null,
-        val url: String,
-        override val description: String? = null,
-        override val supportsFileUploads: Boolean = false,
-        override val supportsVision: Boolean = false,
-        override val supportsThinking: Boolean = false,
-        override val addedDate: Long = 0L
-    ) : ModelInfo() {
-        override val formattedSize: String = "Remote (Jarvis PC)"
-        override val typeKey: String = "jarvisPC"
-
-        override fun saveToPrefs(prefs: SharedPreferences, key: String) {
-            super.saveToPrefs(prefs, key)
-            prefs.edit()
-                .putString("meta_remote_url_$key", url)
-                .apply()
-        }
-    }
-
-    data class Chain(
-        override val id: String,
-        override val name: String,
-        override val customName: String? = null,
-        val modelPaths: List<String>,
-        override val description: String? = null,
-        override val supportsFileUploads: Boolean = false,
-        override val supportsVision: Boolean = false,
-        override val supportsThinking: Boolean = false,
-        override val addedDate: Long = 0L
-    ) : ModelInfo() {
-        override val formattedSize: String = "Modell-Kette (${modelPaths.size})"
-        override val typeKey: String = "chain"
-
-        override fun saveToPrefs(prefs: SharedPreferences, key: String) {
-            super.saveToPrefs(prefs, key)
-            prefs.edit()
-                .putString("meta_chain_paths_$key", modelPaths.joinToString(","))
                 .apply()
         }
     }

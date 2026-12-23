@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
-import com.example.jarvis.engine.OllamaChatEngine
 import com.example.jarvis.ui.theme.JarvisTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -47,7 +46,7 @@ import javax.inject.Inject
  *
  * Funktionen:
  *  - Lokale GGUF/BIN-Modelle importieren (mit Fortschrittsdialog, [ModelManager.saveModelUri])
- *  - Remote-Modelle anlegen (Ollama / Jarvis PC) bzw. Modell-Ketten (Fallback)
+ *  - Remote-Modelle anlegen (Ollama)
  *  - Modelle auswählen, umbenennen, Metadaten (Vision/Dateien/Thinking) bearbeiten, löschen
  *
  * Der Import-Dialog-State lebt als reine Klasse-Felder (pendingImport*) — sie werden
@@ -135,22 +134,19 @@ class ModelLibraryActivity : ComponentActivity() {
                             }
                             fileSelector.launch(intent)
                         },
-                        onSaveRemoteModel = { url, remoteModelName, customName, desc, files, vision, thinking, modelType ->
+                        onSaveRemoteModel = { url, remoteModelName, customName, desc, files, vision, thinking ->
                             lifecycleScope.launch {
                                 val success = modelManager.saveRemoteModel(
                                     url = url,
                                     remoteModelName = remoteModelName,
                                     customName = customName,
-                                    apiKey = null,
                                     description = desc,
                                     supportsFileUploads = files,
                                     supportsVision = vision,
-                                    supportsThinking = thinking,
-                                    modelType = modelType
+                                    supportsThinking = thinking
                                 )
                                 if (success) {
-                                    val typeName = if (modelType == "jarvisPC") "Jarvis PC" else "Ollama"
-                                    Toast.makeText(this@ModelLibraryActivity, "$typeName Modell hinzugefügt!", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(this@ModelLibraryActivity, "Ollama Modell hinzugefügt!", Toast.LENGTH_SHORT).show()
                                     navigateToMainActivity()
                                 } else {
                                     Toast.makeText(this@ModelLibraryActivity, "Fehler beim Speichern des Modells!", Toast.LENGTH_LONG).show()
@@ -161,8 +157,8 @@ class ModelLibraryActivity : ComponentActivity() {
                             modelManager.removeModel(modelInfo.id)
                             Toast.makeText(this@ModelLibraryActivity, "Gelöscht", Toast.LENGTH_SHORT).show()
                         },
-                        onUpdateModelMetadata = { path, name, desc, files, vision, thinking, remoteUrl, remoteModelName, chainPaths ->
-                            modelManager.updateModelMetadata(path, name, desc, files, vision, thinking, remoteUrl, remoteModelName, chainPaths)
+                        onUpdateModelMetadata = { path, name, desc, files, vision, thinking, remoteUrl, remoteModelName ->
+                            modelManager.updateModelMetadata(path, name, desc, files, vision, thinking, remoteUrl, remoteModelName)
                             Toast.makeText(this@ModelLibraryActivity, "Modell aktualisiert", Toast.LENGTH_SHORT).show()
                         },
                         onSelectModel = { modelInfo ->
@@ -175,21 +171,6 @@ class ModelLibraryActivity : ComponentActivity() {
                                     Toast.makeText(this@ModelLibraryActivity, "Modell '${modelInfo.displayName}' ausgewählt", Toast.LENGTH_SHORT).show()
                                 }
                                 navigateToMainActivity()
-                            }
-                        },
-                        onSaveChainModel = { modelPaths, customName, desc ->
-                            lifecycleScope.launch {
-                                val success = modelManager.saveChainModel(
-                                    modelPaths = modelPaths,
-                                    customName = customName,
-                                    description = desc
-                                )
-                                if (success) {
-                                    Toast.makeText(this@ModelLibraryActivity, "Modell-Kette hinzugefügt!", Toast.LENGTH_SHORT).show()
-                                    navigateToMainActivity()
-                                } else {
-                                    Toast.makeText(this@ModelLibraryActivity, "Fehler beim Speichern der Kette!", Toast.LENGTH_LONG).show()
-                                }
                             }
                         },
                         onBackClick = { finish() }
@@ -221,10 +202,9 @@ fun ModelLibraryScreen(
     availableModels: List<ModelInfo>,
     currentModel: ModelInfo,
     onRequestFileSelection: (String?, String?, Boolean, Boolean, Boolean) -> Unit,
-    onSaveRemoteModel: (url: String, remoteModelName: String?, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean, modelType: String) -> Unit,
-    onSaveChainModel: (List<String>, String?, String?) -> Unit,
+    onSaveRemoteModel: (url: String, remoteModelName: String?, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean) -> Unit,
     onDeleteModel: (ModelInfo) -> Unit,
-    onUpdateModelMetadata: (path: String, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean, remoteUrl: String?, remoteModelName: String?, chainPaths: List<String>?) -> Unit,
+    onUpdateModelMetadata: (path: String, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean, remoteUrl: String?, remoteModelName: String?) -> Unit,
     onSelectModel: (ModelInfo) -> Unit,
     onBackClick: () -> Unit
 ) {
@@ -430,14 +410,6 @@ fun ModelLibraryScreen(
                                 if (model.supportsVision) {
                                     LibraryCapabilityChip(text = "👁️ Vision")
                                 }
-                                if (model is ModelInfo.Chain) {
-                                    model.modelPaths.forEach { p ->
-                                        val mInfo = availableModels.find { it.id == p }
-                                        if (mInfo != null) {
-                                            LibraryCapabilityChip(text = "🔗 ${mInfo.displayName}")
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
@@ -448,14 +420,13 @@ fun ModelLibraryScreen(
             if (modelToEdit != null) {
                 EditModelBottomSheet(
                     model = modelToEdit!!,
-                    availableModels = availableModels,
                     onDismiss = { modelToEdit = null },
                     onDeleteRequest = {
                         val toDelete = modelToEdit
                         modelToEdit = null
                         modelToDelete = toDelete
                     },
-                    onSave = { customName, desc, files, vision, thinking, remoteUrl, remoteModelName, chainPaths ->
+                    onSave = { customName, desc, files, vision, thinking, remoteUrl, remoteModelName ->
                         onUpdateModelMetadata(
                             modelToEdit!!.id,
                             customName,
@@ -464,8 +435,7 @@ fun ModelLibraryScreen(
                             vision,
                             thinking,
                             remoteUrl,
-                            remoteModelName,
-                            chainPaths
+                            remoteModelName
                         )
                         modelToEdit = null
                     }
@@ -475,19 +445,15 @@ fun ModelLibraryScreen(
             // Add Model Sheet
             if (showAddModelSheet) {
                 AddModelBottomSheet(
-                    savedModels = availableModels,
+
                     onDismiss = { showAddModelSheet = false },
                     onImportClick = { name, desc, files, vision, thinking ->
                         showAddModelSheet = false
                         onRequestFileSelection(name, desc, files, vision, thinking)
                     },
-                    onSaveRemoteClick = { url, remoteModelName, customName, desc, files, vision, thinking, modelType ->
+                    onSaveRemoteClick = { url, remoteModelName, customName, desc, files, vision, thinking ->
                         showAddModelSheet = false
-                        onSaveRemoteModel(url, remoteModelName, customName, desc, files, vision, thinking, modelType)
-                    },
-                    onSaveChainClick = { modelPaths, customName, desc ->
-                        showAddModelSheet = false
-                        onSaveChainModel(modelPaths, customName, desc)
+                        onSaveRemoteModel(url, remoteModelName, customName, desc, files, vision, thinking)
                     }
                 )
             }
@@ -536,7 +502,6 @@ fun LibraryCapabilityChip(text: String) {
 @Composable
 fun EditModelBottomSheet(
     model: ModelInfo,
-    availableModels: List<ModelInfo>,
     onDismiss: () -> Unit,
     onDeleteRequest: () -> Unit,
     onSave: (
@@ -546,8 +511,7 @@ fun EditModelBottomSheet(
         vision: Boolean,
         thinking: Boolean,
         remoteUrl: String?,
-        remoteModelName: String?,
-        chainPaths: List<String>?
+        remoteModelName: String?
     ) -> Unit
 ) {
     var customNameInput by remember { mutableStateOf(model.customName ?: "") }
@@ -556,13 +520,8 @@ fun EditModelBottomSheet(
     var supportsVision by remember { mutableStateOf(model.supportsVision) }
     var supportsThinking by remember { mutableStateOf(model.supportsThinking) }
 
-    var chainPathsInput by remember { mutableStateOf(if (model is ModelInfo.Chain) model.modelPaths else emptyList()) }
-
-    val isChainModel = model is ModelInfo.Chain
-
     val initialUrl = when (model) {
         is ModelInfo.Ollama -> model.url
-        is ModelInfo.JarvisPc -> model.url
         else -> ""
     }
     val initialModelName = when (model) {
@@ -586,21 +545,19 @@ fun EditModelBottomSheet(
             Text(
                 text = when (model) {
                     is ModelInfo.Ollama -> "Ollama Modell bearbeiten"
-                    is ModelInfo.JarvisPc -> "Jarvis PC Modell bearbeiten"
-                    is ModelInfo.Chain -> "Modell-Kette bearbeiten"
                     else -> "Modell bearbeiten"
                 },
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
             Text(
-                text = "Passe Name, Einstellungen und Kette an",
+                text = "Passe Name und Einstellungen an",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (model is ModelInfo.Ollama || model is ModelInfo.JarvisPc) {
+            if (model is ModelInfo.Ollama) {
                 OutlinedTextField(
                     value = remoteUrlInput,
                     onValueChange = { remoteUrlInput = it },
@@ -648,51 +605,8 @@ fun EditModelBottomSheet(
                 shape = RoundedCornerShape(16.dp)
             )
 
-            if (isChainModel) {
-                Spacer(modifier = Modifier.height(20.dp))
-                Text(
-                    text = "Modelle in der Kette (Reihenfolge):",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
-                availableModels.filter { !it.isSimulation && it.id != model.id }.forEach { m ->
-                    val isSelected = chainPathsInput.contains(m.id)
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clickable {
-                                chainPathsInput = if (isSelected) {
-                                    chainPathsInput - m.id
-                                } else {
-                                    chainPathsInput + m.id
-                                }
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = m.displayName,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSelected) {
-                                val index = chainPathsInput.indexOf(m.id) + 1
-                                Badge { Text("$index") }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    }
-                }
-            } else {
-                Spacer(modifier = Modifier.height(20.dp))
 
                 Text(
                     text = "Fähigkeiten & Modus",
@@ -726,7 +640,6 @@ fun EditModelBottomSheet(
                     checked = supportsThinking,
                     onCheckedChange = { supportsThinking = it }
                 )
-            }
 
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -760,8 +673,7 @@ fun EditModelBottomSheet(
                                 supportsVision,
                                 supportsThinking,
                                 if (model.isRemote) remoteUrlInput.ifBlank { null } else null,
-                                if (model is ModelInfo.Ollama) remoteModelNameInput.ifBlank { null } else null,
-                                if (isChainModel) chainPathsInput else null
+                                if (model is ModelInfo.Ollama) remoteModelNameInput.ifBlank { null } else null
                             )
                         },
                         shape = RoundedCornerShape(16.dp)
@@ -779,13 +691,11 @@ fun EditModelBottomSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddModelBottomSheet(
-    savedModels: List<ModelInfo>,
     onDismiss: () -> Unit,
     onImportClick: (name: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean) -> Unit,
-    onSaveRemoteClick: (url: String, remoteModelName: String?, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean, modelType: String) -> Unit,
-    onSaveChainClick: (modelPaths: List<String>, customName: String?, description: String?) -> Unit
+    onSaveRemoteClick: (url: String, remoteModelName: String?, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean) -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Lokal, 1 = Ollama, 2 = Jarvis PC, 3 = Kette
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Lokal, 1 = Ollama
 
     var nameInput by remember { mutableStateOf("") }
     var descInput by remember { mutableStateOf("") }
@@ -795,10 +705,6 @@ fun AddModelBottomSheet(
 
     var urlInput by remember { mutableStateOf("") }
     var remoteModelInput by remember { mutableStateOf("") }
-
-    var chainPaths by remember { mutableStateOf(listOf<String>()) }
-    var chainNameInput by remember { mutableStateOf("") }
-    var chainDescInput by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -821,8 +727,6 @@ fun AddModelBottomSheet(
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Lokal") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Ollama") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Jarvis PC") })
-                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Kette") })
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -864,28 +768,25 @@ fun AddModelBottomSheet(
                         Text("GGUF Datei auswählen & importieren", fontWeight = FontWeight.Bold)
                     }
                 }
-                1, 2 -> {
-                    val isJarvisPc = selectedTab == 2
+                1 -> {
                     OutlinedTextField(
                         value = urlInput,
                         onValueChange = { urlInput = it },
-                        label = { Text(if (isJarvisPc) "Jarvis PC URL" else "Ollama URL (z.B. http://10.0.2.2:11434)") },
+                        label = { Text("Ollama URL (z.B. http://10.0.2.2:11434)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp)
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    if (!isJarvisPc) {
-                        OutlinedTextField(
-                            value = remoteModelInput,
-                            onValueChange = { remoteModelInput = it },
-                            label = { Text("Modellname (z.B. llama3)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
+                    OutlinedTextField(
+                        value = remoteModelInput,
+                        onValueChange = { remoteModelInput = it },
+                        label = { Text("Modellname (z.B. llama3)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = nameInput,
                         onValueChange = { nameInput = it },
@@ -915,13 +816,12 @@ fun AddModelBottomSheet(
                         onClick = {
                             onSaveRemoteClick(
                                 urlInput,
-                                if (isJarvisPc) null else remoteModelInput.ifBlank { null },
+                                remoteModelInput.ifBlank { null },
                                 nameInput.ifBlank { null },
                                 descInput.ifBlank { null },
                                 supportsFileUploads,
                                 supportsVision,
-                                supportsThinking,
-                                if (isJarvisPc) "jarvisPC" else "ollama"
+                                supportsThinking
                             )
                         },
                         enabled = urlInput.isNotBlank(),
@@ -930,106 +830,7 @@ fun AddModelBottomSheet(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (isJarvisPc) "Jarvis PC Modell speichern" else "Ollama Modell speichern", fontWeight = FontWeight.Bold)
-                    }
-                }
-                3 -> {
-                    OutlinedTextField(
-                        value = chainNameInput,
-                        onValueChange = { chainNameInput = it },
-                        label = { Text("Ketten-Name (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = chainDescInput,
-                        onValueChange = { chainDescInput = it },
-                        label = { Text("Beschreibung (optional)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(text = "Modell-Reihenfolge in der Kette (Fallback-Reihenfolge):", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    savedModels.forEach { m ->
-                        val isSelected = chainPaths.contains(m.id)
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .clickable {
-                                    chainPaths = if (isSelected) {
-                                        chainPaths - m.id
-                                    } else {
-                                        chainPaths + m.id
-                                    }
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = m.displayName,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (isSelected) {
-                                    val index = chainPaths.indexOf(m.id) + 1
-                                    Badge { Text("$index") }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    val firstModelForTags = if (chainPaths.isNotEmpty()) savedModels.find { it.id == chainPaths.first() } else null
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            val tThinking = firstModelForTags?.supportsThinking ?: false
-                            val tFiles = firstModelForTags?.supportsFileUploads ?: false
-                            val tVision = firstModelForTags?.supportsVision ?: false
-
-                            Text(
-                                text = if (firstModelForTags != null) "Anfangsmodell: ${firstModelForTags.displayName}" else "Kein Anfangsmodell gewählt",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(text = "🧠 Denkprozess (<think>): ${if (tThinking) "Ja (Aktiv)" else "Nein"}", style = MaterialTheme.typography.bodySmall)
-                            Text(text = "📁 Datei-Uploads: ${if (tFiles) "Ja (Aktiv)" else "Nein"}", style = MaterialTheme.typography.bodySmall)
-                            Text(text = "👁️ Vision: ${if (tVision) "Ja (Aktiv)" else "Nein"}", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(24.dp))
-
-                    Button(
-                        onClick = {
-                            onSaveChainClick(
-                                chainPaths,
-                                chainNameInput.ifBlank { null },
-                                chainDescInput.ifBlank { null }
-                            )
-                        },
-                        enabled = chainPaths.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Modell-Kette speichern (${chainPaths.size} Modelle)", fontWeight = FontWeight.Bold)
+                        Text("Ollama Modell speichern", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1155,10 +956,9 @@ fun ModelLibraryScreenPreview() {
             ),
             currentModel = ModelInfo.Simulation,
             onRequestFileSelection = { _, _, _, _, _ -> },
-            onSaveRemoteModel = { _, _, _, _, _, _, _, _ -> },
-            onSaveChainModel = { _, _, _ -> },
+            onSaveRemoteModel = { _, _, _, _, _, _, _ -> },
             onDeleteModel = {},
-            onUpdateModelMetadata = { _, _, _, _, _, _, _, _, _ -> },
+            onUpdateModelMetadata = { _, _, _, _, _, _, _, _ -> },
             onSelectModel = {},
             onBackClick = {}
         )
