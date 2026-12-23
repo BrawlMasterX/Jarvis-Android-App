@@ -1,2 +1,0 @@
-ninja: Entering directory `/home/noah/AndroidStudioProjects/Jarvis/app/.cxx/Debug/2h1y3u62/x86'
-ninja: no work to do.

@@ -1,5 +1,0 @@
-#!/bin/sh
-'/home/noah/Android/Sdk/cmake/3.22.1/bin/ninja' \
-  '-C' \
-  '/home/noah/AndroidStudioProjects/Jarvis/app/.cxx/Debug/2h1y3u62/x86' \
-  'jarvis_native'
