@@ -7,11 +7,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -25,8 +38,33 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,76 +73,31 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.jarvis.ui.theme.JarvisTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 /**
  * Verwaltungsbildschirm für alle KI-Modelle der App.
  *
- * Funktionen:
- *  - Lokale GGUF/BIN-Modelle importieren (mit Fortschrittsdialog, [ModelManager.saveModelUri])
- *  - Remote-Modelle anlegen (Ollama)
- *  - Modelle auswählen, umbenennen, Metadaten (Vision/Dateien/Thinking) bearbeiten, löschen
- *
- * Der Import-Dialog-State lebt als reine Klasse-Felder (pendingImport*) — sie werden
- * gesetzt, bevor der SAF-Dateipicker geöffnet wird, und beim Leseergebnis ausgewertet.
+ * Verantwortlichkeiten:
+ *  - Hosten des Compose-Screens [ModelLibraryScreen]
+ *  - Interaktion mit dem Storage Access Framework (SAF) über [fileSelector] für GGUF/BIN-Modell-Imports
+ *  - Reagieren auf Einmal-Events aus dem [ModelLibraryViewModel] (Toasts, Navigation)
  */
 @AndroidEntryPoint
 class ModelLibraryActivity : ComponentActivity() {
 
-    @Inject
-    lateinit var modelManager: ModelManager
+    private val viewModel: ModelLibraryViewModel by viewModels()
 
-    private var pendingImportName: String? = null
-    private var pendingImportDesc: String? = null
-    private var pendingImportFiles: Boolean = false
-    private var pendingImportVision: Boolean = false
-    private var pendingImportThinking: Boolean = false
-
-    private val importProgressState = mutableFloatStateOf(-1f)
-    private val isImportingState = mutableStateOf(false)
-    private val importFileNameState = mutableStateOf("")
-
+    /** Activity-Result-Launcher zur SAF-Dateiauswahl für lokale GGUF/BIN-Modelle. */
     private val fileSelector = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK && result.data != null) {
-            val uri = result.data?.data
-            uri?.let { selectedUri ->
-                if (modelManager.validateModelFile(selectedUri)) {
-                    val fileName = modelManager.getFileName(selectedUri)
-                    importFileNameState.value = fileName
-                    isImportingState.value = true
-                    importProgressState.floatValue = 0f
-
-                    lifecycleScope.launch {
-                        val success = modelManager.saveModelUri(
-                            uri = selectedUri,
-                            customName = pendingImportName,
-                            description = pendingImportDesc,
-                            supportsFileUploads = pendingImportFiles,
-                            supportsVision = pendingImportVision,
-                            supportsThinking = pendingImportThinking,
-                            onProgress = { progress ->
-                                importProgressState.floatValue = progress
-                            }
-                        )
-
-                        isImportingState.value = false
-                        importProgressState.floatValue = -1f
-
-                        if (success) {
-                            Toast.makeText(this@ModelLibraryActivity, "Modell erfolgreich geladen!", Toast.LENGTH_SHORT).show()
-                            navigateToMainActivity()
-                        } else {
-                            Toast.makeText(this@ModelLibraryActivity, "Modellname bereits vergeben!", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                } else {
-                    Toast.makeText(this@ModelLibraryActivity, "Ungültige Datei! Bitte .gguf/.bin wählen.", Toast.LENGTH_LONG).show()
-                }
-            }
+        if (result.resultCode == RESULT_OK) {
+            viewModel.onFileSelected(result.data?.data)
         }
     }
 
@@ -112,74 +105,28 @@ class ModelLibraryActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        observeUiEvents()
+
         setContent {
-            val availableModels by modelManager.availableModels.collectAsState()
-            val currentModel by modelManager.currentModel.collectAsState()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
             JarvisTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
                     ModelLibraryScreen(
-                        availableModels = availableModels,
-                        currentModel = currentModel,
-                        onRequestFileSelection = { name, desc, files, vision, thinking ->
-                            pendingImportName = name
-                            pendingImportDesc = desc
-                            pendingImportFiles = files
-                            pendingImportVision = vision
-                            pendingImportThinking = thinking
-
-                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                                type = "*/*"
-                                addCategory(Intent.CATEGORY_OPENABLE)
-                            }
-                            fileSelector.launch(intent)
-                        },
-                        onSaveRemoteModel = { url, remoteModelName, customName, desc, files, vision, thinking ->
-                            lifecycleScope.launch {
-                                val success = modelManager.saveRemoteModel(
-                                    url = url,
-                                    remoteModelName = remoteModelName,
-                                    customName = customName,
-                                    description = desc,
-                                    supportsFileUploads = files,
-                                    supportsVision = vision,
-                                    supportsThinking = thinking
-                                )
-                                if (success) {
-                                    Toast.makeText(this@ModelLibraryActivity, "Ollama Modell hinzugefügt!", Toast.LENGTH_SHORT).show()
-                                    navigateToMainActivity()
-                                } else {
-                                    Toast.makeText(this@ModelLibraryActivity, "Fehler beim Speichern des Modells!", Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        },
-                        onDeleteModel = { modelInfo ->
-                            modelManager.removeModel(modelInfo.id)
-                            Toast.makeText(this@ModelLibraryActivity, "Gelöscht", Toast.LENGTH_SHORT).show()
-                        },
-                        onUpdateModelMetadata = { path, name, desc, files, vision, thinking, remoteUrl, remoteModelName ->
-                            modelManager.updateModelMetadata(path, name, desc, files, vision, thinking, remoteUrl, remoteModelName)
-                            Toast.makeText(this@ModelLibraryActivity, "Modell aktualisiert", Toast.LENGTH_SHORT).show()
-                        },
-                        onSelectModel = { modelInfo ->
-                            lifecycleScope.launch {
-                                if (modelInfo.isSimulation) {
-                                    modelManager.switchToSimulation()
-                                    Toast.makeText(this@ModelLibraryActivity, "Simulation ausgewählt", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    modelManager.switchModel(modelInfo.id)
-                                    Toast.makeText(this@ModelLibraryActivity, "Modell '${modelInfo.displayName}' ausgewählt", Toast.LENGTH_SHORT).show()
-                                }
-                                navigateToMainActivity()
-                            }
-                        },
+                        availableModels = uiState.availableModels,
+                        currentModel = uiState.currentModel,
+                        onRequestFileSelection = viewModel::prepareFileImport,
+                        onSaveRemoteModel = viewModel::saveRemoteModel,
+                        onDeleteModel = viewModel::deleteModel,
+                        onUpdateModelMetadata = viewModel::updateModelMetadata,
+                        onSelectModel = viewModel::selectModel,
                         onBackClick = { finish() }
                     )
 
-                    if (isImportingState.value) {
+                    if (uiState.isImporting) {
                         ImportProgressDialog(
-                            fileName = importFileNameState.value,
-                            progress = importProgressState.floatValue
+                            fileName = uiState.importFileName,
+                            progress = uiState.importProgress
                         )
                     }
                 }
@@ -187,6 +134,36 @@ class ModelLibraryActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Beobachtet einmalige UI-Events aus dem ViewModel lifecycle-sicher im STARTED-Zustand.
+     */
+    private fun observeUiEvents() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.uiEvent.collect { event ->
+                    when (event) {
+                        is ModelLibraryUiEvent.NavigateToMain -> navigateToMainActivity()
+                        is ModelLibraryUiEvent.ShowToast -> {
+                            val length = if (event.isLong) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+                            Toast.makeText(this@ModelLibraryActivity, event.message, length).show()
+                        }
+                        is ModelLibraryUiEvent.RequestFilePicker -> launchFilePicker()
+                    }
+                }
+            }
+        }
+    }
+
+    /** Öffnet den System-Dateipicker (SAF) für GGUF/BIN-Dateien. */
+    private fun launchFilePicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        fileSelector.launch(intent)
+    }
+
+    /** Navigiert zurück zur Haupt-Activity ([MainActivity]). */
     private fun navigateToMainActivity() {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -196,6 +173,12 @@ class ModelLibraryActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Haupt-Composable der Modell-Bibliothek.
+ *
+ * Stellt die Liste der verfügbaren Modelle, den Simulationsmodus, sowie Dialoge und BottomSheets
+ * zum Hinzufügen, Bearbeiten und Löschen von Modellen dar.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelLibraryScreen(
@@ -248,59 +231,12 @@ fun ModelLibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(vertical = 16.dp)
             ) {
-                // Simulation Mode Card
+                // Karte für den Simulations-Modus
                 item {
-                    val isSimActive = currentModel.isSimulation
-                    Card(
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectModel(ModelInfo.Simulation) },
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isSimActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                        ),
-                        border = if (isSimActive) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Default.Star,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Simulations-Modus (Prototyp)",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
-                                Text(
-                                    text = "Schneller Chat ohne lokales GGUF-Modell",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (isSimActive) {
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
+                    SimulationModeCard(
+                        isSelected = currentModel.isSimulation,
+                        onClick = { onSelectModel(ModelInfo.Simulation) }
+                    )
                 }
 
                 item {
@@ -331,92 +267,16 @@ fun ModelLibraryScreen(
                 }
 
                 items(availableModels, key = { it.id }) { model ->
-                    val isActive = currentModel.id == model.id
-                    Card(
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectModel(model) },
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                        ),
-                        border = if (isActive) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = model.displayName,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                    if (!model.description.isNullOrBlank()) {
-                                        Text(
-                                            text = model.description!!,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-
-                                IconButton(onClick = { modelToEdit = model }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Bearbeiten", tint = MaterialTheme.colorScheme.primary)
-                                }
-
-                                if (isActive) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            // Uniform horizontal scrollable row for chips to prevent vertical card height discrepancies
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer
-                                ) {
-                                    Text(
-                                        text = model.formattedSize,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-
-                                if (model.supportsThinking) {
-                                    LibraryCapabilityChip(text = "🧠 Denkprozess")
-                                }
-                                if (model.supportsFileUploads) {
-                                    LibraryCapabilityChip(text = "📁 Uploads")
-                                }
-                                if (model.supportsVision) {
-                                    LibraryCapabilityChip(text = "👁️ Vision")
-                                }
-                            }
-                        }
-                    }
+                    ModelCardItem(
+                        model = model,
+                        isActive = currentModel.id == model.id,
+                        onSelectModel = { onSelectModel(model) },
+                        onEditClick = { modelToEdit = model }
+                    )
                 }
             }
 
-            // Edit Bottom Sheet
+            // BottomSheet für Modell-Bearbeitung
             if (modelToEdit != null) {
                 EditModelBottomSheet(
                     model = modelToEdit!!,
@@ -442,10 +302,9 @@ fun ModelLibraryScreen(
                 )
             }
 
-            // Add Model Sheet
+            // BottomSheet zum Hinzufügen neuer Modelle
             if (showAddModelSheet) {
                 AddModelBottomSheet(
-
                     onDismiss = { showAddModelSheet = false },
                     onImportClick = { name, desc, files, vision, thinking ->
                         showAddModelSheet = false
@@ -458,12 +317,12 @@ fun ModelLibraryScreen(
                 )
             }
 
-            // Delete Confirmation Dialog
+            // Lösch-Bestätigungsdialog
             if (modelToDelete != null) {
                 AlertDialog(
                     onDismissRequest = { modelToDelete = null },
                     title = { Text("Modell löschen") },
-                    text = { Text("Möchtest du '${modelToDelete?.displayName}' wirklich unwiderruflich löschen?") },
+                    text = { Text("Möchtest du '${modelToDelete?.displayName}' unwiderruflich löschen?") },
                     confirmButton = {
                         TextButton(onClick = {
                             modelToDelete?.let { onDeleteModel(it) }
@@ -483,6 +342,162 @@ fun ModelLibraryScreen(
     }
 }
 
+/**
+ * Karte zur Auswahl des Simulations-Modus (Prototyp).
+ */
+@Composable
+fun SimulationModeCard(
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+        ),
+        border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Star,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Simulations-Modus (Prototyp)",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+                Text(
+                    text = "Schneller Chat ohne lokales GGUF-Modell",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (isSelected) {
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Kartendarstellung eines einzelnen KI-Modells (Lokal oder Remote).
+ */
+@Composable
+fun ModelCardItem(
+    model: ModelInfo,
+    isActive: Boolean,
+    onSelectModel: () -> Unit,
+    onEditClick: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelectModel),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+        ),
+        border = if (isActive) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = model.displayName,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                    if (!model.description.isNullOrBlank()) {
+                        Text(
+                            text = model.description!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                IconButton(onClick = onEditClick) {
+                    Icon(Icons.Default.Edit, contentDescription = "Bearbeiten", tint = MaterialTheme.colorScheme.primary)
+                }
+
+                if (isActive) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Scrollbare Horizontale Reihe für Fähigkeiten-Chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = model.formattedSize,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+
+                if (model.supportsThinking) {
+                    LibraryCapabilityChip(text = "🧠 Denkprozess")
+                }
+                if (model.supportsFileUploads) {
+                    LibraryCapabilityChip(text = "📁 Uploads")
+                }
+                if (model.supportsVision) {
+                    LibraryCapabilityChip(text = "👁️ Vision")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Chip zur Anzeige einer Modell-Fähigkeit (z.B. Vision, Uploads, Thinking).
+ */
 @Composable
 fun LibraryCapabilityChip(text: String) {
     Surface(
@@ -498,6 +513,9 @@ fun LibraryCapabilityChip(text: String) {
     }
 }
 
+/**
+ * BottomSheet zum Bearbeiten von Metadaten und Fähigkeiten eines bestehenden Modells.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditModelBottomSheet(
@@ -568,9 +586,7 @@ fun EditModelBottomSheet(
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
-            }
 
-            if (model is ModelInfo.Ollama) {
                 OutlinedTextField(
                     value = remoteModelNameInput,
                     onValueChange = { remoteModelNameInput = it },
@@ -607,39 +623,38 @@ fun EditModelBottomSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            Text(
+                text = "Fähigkeiten & Modus",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
 
-                Text(
-                    text = "Fähigkeiten & Modus",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
+            Spacer(modifier = Modifier.height(8.dp))
 
-                Spacer(modifier = Modifier.height(8.dp))
+            SwitchRow(
+                title = "📁 Datei-Uploads",
+                subtitle = "Kann Textinhalte aus Dateien verarbeiten",
+                checked = supportsFileUploads,
+                onCheckedChange = { supportsFileUploads = it }
+            )
 
-                SwitchRow(
-                    title = "📁 Datei-Uploads",
-                    subtitle = "Kann Textinhalte aus Dateien verarbeiten",
-                    checked = supportsFileUploads,
-                    onCheckedChange = { supportsFileUploads = it }
-                )
+            Spacer(modifier = Modifier.height(8.dp))
 
-                Spacer(modifier = Modifier.height(8.dp))
+            SwitchRow(
+                title = "👁️ Vision / Bilderkennung",
+                subtitle = "Multimodale Bildverarbeitung",
+                checked = supportsVision,
+                onCheckedChange = { supportsVision = it }
+            )
 
-                SwitchRow(
-                    title = "👁️ Vision / Bilderkennung",
-                    subtitle = "Multimodale Bildverarbeitung",
-                    checked = supportsVision,
-                    onCheckedChange = { supportsVision = it }
-                )
+            Spacer(modifier = Modifier.height(8.dp))
 
-                Spacer(modifier = Modifier.height(8.dp))
-
-                SwitchRow(
-                    title = "🧠 Thinking / Denk-Modus",
-                    subtitle = "Modell unterstützt Denken und kann per <think:active> in den Denk-Modus wechseln",
-                    checked = supportsThinking,
-                    onCheckedChange = { supportsThinking = it }
-                )
+            SwitchRow(
+                title = "🧠 Thinking / Denk-Modus",
+                subtitle = "Modell unterstützt Denken und kann per <think:active> in den Denk-Modus wechseln",
+                checked = supportsThinking,
+                onCheckedChange = { supportsThinking = it }
+            )
 
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -650,7 +665,7 @@ fun EditModelBottomSheet(
             ) {
                 OutlinedButton(
                     onClick = onDeleteRequest,
-                    colors =ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                     shape = RoundedCornerShape(16.dp)
                 ) {
@@ -688,6 +703,9 @@ fun EditModelBottomSheet(
     }
 }
 
+/**
+ * BottomSheet zum Hinzufügen lokaler (GGUF/BIN) oder entfernter (Ollama) Modelle.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddModelBottomSheet(
@@ -840,6 +858,9 @@ fun AddModelBottomSheet(
     }
 }
 
+/**
+ * Zeile mit Schalter (Switch) zur Aktivierung/Deaktivierung spezifischer Features.
+ */
 @Composable
 fun SwitchRow(
     title: String,
@@ -878,6 +899,9 @@ fun SwitchRow(
     }
 }
 
+/**
+ * Fortschrittsdialog während des Kopiervorgangs lokaler Modell-Dateien.
+ */
 @Composable
 fun ImportProgressDialog(
     fileName: String,
