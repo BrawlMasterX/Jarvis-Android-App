@@ -12,8 +12,11 @@ import com.example.jarvis.ChatUiState
 import com.example.jarvis.ModelManager
 import com.example.jarvis.NotificationHelper
 import com.example.jarvis.SessionManager
+import com.example.jarvis.data.AttachmentStore
 import com.example.jarvis.domain.toolcall.ToolCallRecord
 import com.example.jarvis.domain.toolcall.ToolCallStatus
+import com.example.jarvis.model.Attachment
+import com.example.jarvis.model.AttachmentType
 import com.example.jarvis.tools.ParsedToolCall
 import com.example.jarvis.tools.ThinkModeState
 import com.example.jarvis.tools.ToolArgs
@@ -70,9 +73,10 @@ class SendMessageUseCase @Inject constructor(
         text: String,
         onSessionUpdated: () -> Unit,
         onUiStateUpdate: (ChatUiState) -> Unit,
-        initialUiState: ChatUiState
+        initialUiState: ChatUiState,
+        attachments: List<Attachment> = emptyList()
     ) {
-        if (text.isBlank()) return
+        if (text.isBlank() && attachments.isEmpty()) return
 
         fun safeGetMessages(): List<ChatMessage> {
             return synchronized(currentSession.messages) {
@@ -86,7 +90,7 @@ class SendMessageUseCase @Inject constructor(
         ThinkModeState.resetForNewUserMessage()
 
         // 1. Nutzernachricht hinzufügen
-        val userMsg = ChatMessage(text = text, isUser = true, senderName = "Du")
+        val userMsg = ChatMessage(text = text, isUser = true, senderName = "Du", attachments = attachments)
         synchronized(currentSession.messages) {
             currentSession.messages.add(userMsg)
         }
@@ -175,7 +179,8 @@ class SendMessageUseCase @Inject constructor(
                         chatHistory = safeGetMessages()
                     ))
                 }
-            }
+            },
+            appContext = context
         )
 
         // 4. Deterministische Tool-Schleife
@@ -468,10 +473,24 @@ class SendMessageUseCase @Inject constructor(
      * Baut den Working Context für das LLM: bereinigte Vergangenheits-Messages
      * (inkl. postToolText der KI!), die aktuelle Nutzernachricht und den
      * System-Prompt mit Tool-Dokumentation als einzige, konsistente System-Anleitung.
+     *
+     * Kontext-Strategie für Anhänge (wie bei ChatGPT/Gemini/Claude):
+     *  1. Fotos der AKTUELLEN Nutzernachricht werden als echte Bilder (Base64 →
+     *     [ChatMessage.runtimeImages]) übergeben — nur wenn das Modell Vision kann.
+     *  2. Anhänge älterer Nachrichten bleiben nur als Text-Platzhalter im Kontext
+     *     (spart das Kontextfenster; der Nutzer kann sie jederzeit erneut anhängen).
+     *  3. Textdateien werden (wenn das Modell Datei-Uploads unterstützt) als
+     *     gekürzter Textextrakt inline gestellt; der volle Inhalt liegt am Disk
+     *     und ist per <fetch:attachment> abrufbar.
      */
     private fun buildWorkingContext(session: ChatSession, toolInstructions: String): MutableList<ChatMessage> {
         val allMessages = synchronized(session.messages) { session.messages.toList() }
         val ctx = mutableListOf<ChatMessage>()
+
+        // Capability-Flags des aktiven Modells (aus den Modelleinstellungen).
+        val currentModelInfo = modelManager.currentModel.value
+        val supportsVision = currentModelInfo.supportsVision || allMessages.lastOrNull()?.attachments?.any { it.type == AttachmentType.PHOTO } == true
+        val supportsFiles = currentModelInfo.supportsFileUploads
 
         val pastMessages = if (allMessages.size > 1) allMessages.dropLast(1) else emptyList()
         for (msg in pastMessages) {
@@ -485,12 +504,66 @@ class SendMessageUseCase @Inject constructor(
                 if (finalText.isNotBlank()) {
                     ctx.add(msg.copy(text = finalText))
                 }
+            } else if (msg.isUser && msg.attachments.isNotEmpty()) {
+                // Alte Nachricht mit Anhängen: Dateiinhalte direkt inline einbetten, damit auch kleinere Modelle sie sofort lesen können.
+                val fileTexts = msg.attachments
+                    .filter { it.type == AttachmentType.FILE }
+                    .mapNotNull { att ->
+                        val text = att.extractedText ?: AttachmentStore.findAttachmentFile(context, att.fileName)?.readText()
+                        text?.takeIf { it.isNotBlank() }?.let {
+                            "[📄 Datei \"${att.originalName}\":]\n$it"
+                        }
+                    }
+                    .joinToString("\n\n")
+                val placeholder = formatAttachmentPlaceholders(msg.attachments)
+                val parts = listOf(msg.text, fileTexts, placeholder).filter { it.isNotBlank() }
+                val finalText = parts.joinToString("\n\n")
+                ctx.add(msg.copy(text = finalText, attachments = emptyList()))
             } else if (msg.text.isNotBlank()) {
                 ctx.add(msg)
             }
         }
         allMessages.lastOrNull()?.let { last ->
-            if (last.text.isNotBlank()) {
+            if (last.isUser && last.attachments.isNotEmpty()) {
+                val runtimeImages = if (supportsVision) {
+                    last.attachments
+                        .filter { it.type == AttachmentType.PHOTO }
+                        .mapNotNull { att ->
+                            val file = AttachmentStore.findAttachmentFile(context, att.fileName)
+                            if (file != null && file.exists()) {
+                                android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+                            } else null
+                        }
+                } else emptyList()
+
+                val fileTexts = last.attachments
+                    .filter { it.type == AttachmentType.FILE }
+                    .mapNotNull { att ->
+                        val text = att.extractedText ?: AttachmentStore.findAttachmentFile(context, att.fileName)?.readText()
+                        text?.takeIf { it.isNotBlank() }?.let {
+                            "[📄 Datei \"${att.originalName}\":]\n$it"
+                        }
+                    }
+                    .joinToString("\n\n")
+
+                val photoNotes = if (!supportsVision) {
+                    last.attachments
+                        .filter { it.type == AttachmentType.PHOTO }
+                        .joinToString(", ") { "📷 ${it.originalName}" }
+                        .takeIf { it.isNotBlank() }
+                        ?.let { "[📎 Angehängte Fotos (Text-Modell ohne Vision): $it]" }
+                } else null
+
+                val parts = listOfNotNull(
+                    last.text.takeIf { it.isNotBlank() },
+                    fileTexts.takeIf { it.isNotBlank() },
+                    photoNotes?.takeIf { it.isNotBlank() }
+                )
+                val finalText = parts.joinToString("\n\n")
+                if (finalText.isNotBlank() || runtimeImages.isNotEmpty()) {
+                    ctx.add(last.copy(text = finalText, runtimeImages = runtimeImages, attachments = emptyList()))
+                }
+            } else if (last.text.isNotBlank()) {
                 ctx.add(last)
             }
         }
@@ -500,6 +573,29 @@ class SendMessageUseCase @Inject constructor(
             ctx.add(0, ChatMessage(text = toolInstructions.trim(), isUser = false, senderName = "System"))
         }
         return ctx
+    }
+
+    /**
+     * Kurzer Text-Platzhalter für Anhänge, die (noch) nicht aktiv im Kontext
+     * sind — tells das Modell, dass bzw. welche Anhänge existieren.
+     */
+    private fun formatAttachmentPlaceholders(attachments: List<Attachment>): String {
+        if (attachments.isEmpty()) return ""
+        val parts = attachments.joinToString(", ") { att ->
+            when (att.type) {
+                AttachmentType.PHOTO ->
+                    "📷 ${att.originalName}" + (att.width?.let { w -> " (${w}×${att.height ?: 0})" } ?: "")
+                AttachmentType.FILE ->
+                    "📄 ${att.originalName} (${formatBytes(att.sizeBytes)})"
+            }
+        }
+        return "[📎 Anhänge: $parts — volle Inhalte bei Bedarf per <fetch:attachment> abrufbar]"
+    }
+
+    private fun formatBytes(bytes: Long): String = when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> String.format(java.util.Locale.getDefault(), "%.1f KB", bytes / 1024.0)
+        else -> String.format(java.util.Locale.getDefault(), "%.1f MB", bytes / (1024.0 * 1024.0))
     }
 
     /**

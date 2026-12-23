@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.painterResource
@@ -519,12 +521,22 @@ fun MessageBubble(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
                         if (isUser) {
-                            Text(
-                                text = displayText,
-                                color = textColor,
-                                fontSize = 16.sp,
-                                lineHeight = 24.sp
-                            )
+                            Column {
+                                // Anhang-Chips (Foto/Datei) über dem Nutzertext
+                                if (message.attachments.isNotEmpty()) {
+                                    MessageAttachmentRow(
+                                        attachments = message.attachments,
+                                        onPrimaryContent = false
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                }
+                                Text(
+                                    text = displayText,
+                                    color = textColor,
+                                    fontSize = 16.sp,
+                                    lineHeight = 24.sp
+                                )
+                            }
                         } else {
                             FormattedMarkdownText(
                                 markdownText = displayText,
@@ -612,6 +624,142 @@ fun MessageBubble(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Kompakte Anhang-Chip-Reihe (Foto/Datei) innerhalb einer Nachrichtenfalle.
+ * [onPrimaryContent] = true färbt die Chips für dunkle Bubble-Hintergründe (Nutzer).
+ */
+/**
+ * Kompakte Anhang-Anzeige (Foto-Thumbnails mit Klick-Zoom / Lightbox + Datei-Chips) in Chat-Bubbles.
+ */
+@Composable
+fun MessageAttachmentRow(
+    attachments: List<com.example.jarvis.model.Attachment>,
+    onPrimaryContent: Boolean = true
+) {
+    val context = LocalContext.current
+    var zoomedAttachment by remember { mutableStateOf<com.example.jarvis.model.Attachment?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val photos = attachments.filter { it.type == com.example.jarvis.model.AttachmentType.PHOTO }
+        val files = attachments.filter { it.type == com.example.jarvis.model.AttachmentType.FILE }
+
+        if (photos.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                photos.forEach { photo ->
+                    val file = remember(photo.fileName) {
+                        com.example.jarvis.data.AttachmentStore.findAttachmentFile(context, photo.fileName)
+                    }
+                    val bitmap = remember(file) {
+                        file?.absolutePath?.let { path ->
+                            runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
+                        }
+                    }
+                    if (bitmap != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { zoomedAttachment = photo }
+                        ) {
+                            androidx.compose.foundation.Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = photo.originalName,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else {
+                        PhotoChip(photo, onPrimaryContent) { zoomedAttachment = photo }
+                    }
+                }
+            }
+        }
+
+        files.forEach { attachment ->
+            val chipBg = if (onPrimaryContent) {
+                Color.White.copy(alpha = 0.18f)
+            } else {
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = chipBg
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("📄", fontSize = 14.sp)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        attachment.originalName,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 180.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        formatAttachmentSize(attachment.sizeBytes),
+                        fontSize = 11.sp,
+                        color = if (onPrimaryContent) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    // Full-screen Lightbox Dialog when photo is tapped
+    zoomedAttachment?.let { photo ->
+        val file = com.example.jarvis.data.AttachmentStore.findAttachmentFile(context, photo.fileName)
+        val bitmap = file?.absolutePath?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it) }.getOrNull() }
+        androidx.compose.ui.window.Dialog(onDismissRequest = { zoomedAttachment = null }) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.9f))
+                    .clickable { zoomedAttachment = null },
+                contentAlignment = Alignment.Center
+            ) {
+                if (bitmap != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = photo.originalName,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                    )
+                } else {
+                    Text("Bild konnte nicht geladen werden", color = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PhotoChip(photo: com.example.jarvis.model.Attachment, onPrimaryContent: Boolean, onClick: () -> Unit) {
+    val chipBg = if (onPrimaryContent) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = chipBg,
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("📷", fontSize = 14.sp)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(photo.originalName, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

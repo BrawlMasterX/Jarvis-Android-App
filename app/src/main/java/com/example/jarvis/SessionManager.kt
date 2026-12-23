@@ -6,6 +6,7 @@ import android.util.Log
 import com.example.jarvis.domain.toolcall.ToolCallRecord
 import com.example.jarvis.domain.toolcall.toJsonArray
 import com.example.jarvis.domain.toolcall.toolCallRecordFromJson
+import com.example.jarvis.model.Attachment
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -206,6 +207,9 @@ class SessionManager(private val context: Context) {
             if (msg.stateChanges.isNotEmpty()) {
                 msgJson.put("stateChanges", JSONArray(msg.stateChanges))
             }
+            if (msg.attachments.isNotEmpty()) {
+                msgJson.put("attachments", Attachment.toJsonArray(msg.attachments))
+            }
             messagesArray.put(msgJson)
         }
         json.put("messages", messagesArray)
@@ -251,7 +255,8 @@ class SessionManager(private val context: Context) {
                     toolCalls = toolCalls,
                     postToolText = postToolText,
                     thinkingText = finalThinking,
-                    stateChanges = stateChanges
+                    stateChanges = stateChanges,
+                    attachments = Attachment.fromJsonArray(msgJson.optJSONArray("attachments"))
                 )
             )
         }

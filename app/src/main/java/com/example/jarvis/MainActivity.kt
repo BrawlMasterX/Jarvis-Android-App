@@ -8,6 +8,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
@@ -46,6 +47,8 @@ import com.example.jarvis.ui.components.ModelSelectionSheet
 import com.example.jarvis.ui.components.SessionMoveFolderDialog
 import com.example.jarvis.ui.components.SessionRenameDialog
 import com.example.jarvis.ui.theme.JarvisTheme
+import com.example.jarvis.model.Attachment
+import com.example.jarvis.model.AttachmentSource
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -63,6 +66,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_SESSION_ID = "extra_session_id"
+        private const val MAX_PHOTOS_PER_PICK = 10
     }
 
     private val chatViewModel: ChatViewModel by viewModels()
@@ -73,6 +77,33 @@ class MainActivity : ComponentActivity() {
         // Permission result handled
     }
 
+    // --- Anhang-Picker (Foto/Datei/Kamera) ---
+    private val pickPhotosLauncher = registerForActivityResult(
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        chatViewModel.importPhotos(uris)
+    }
+
+    private val openDocumentsLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        chatViewModel.importFiles(uris)
+    }
+
+    private val cameraLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        chatViewModel.importCameraPhoto(bitmap)
+    }
+
+    private fun launchAttachmentSource(source: AttachmentSource) {
+        when (source) {
+            AttachmentSource.GALLERY -> pickPhotosLauncher.launch("image/*")
+            AttachmentSource.CAMERA -> cameraLauncher.launch(null)
+            AttachmentSource.FILE -> openDocumentsLauncher.launch(arrayOf("*/*"))
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -81,7 +112,7 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
         setContent {
             JarvisTheme {
-                MainScreen()
+                MainScreen(onAttachmentSourceRequest = ::launchAttachmentSource)
             }
         }
     }
@@ -133,7 +164,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainScreen(
     chatViewModel: ChatViewModel = hiltViewModel(),
-    sessionViewModel: SessionViewModel = hiltViewModel()
+    sessionViewModel: SessionViewModel = hiltViewModel(),
+    onAttachmentSourceRequest: ((AttachmentSource) -> Unit)? = null
 ) {
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -154,6 +186,8 @@ fun MainScreen(
     val availableModels by chatViewModel.availableModels.collectAsState()
     val modelStatus by chatViewModel.modelStatus.collectAsState()
 
+    val pendingAttachments by chatViewModel.pendingAttachments.collectAsState()
+
     // Ruft die reine UI-Funktion mit echten Daten auf
     MainContent(
         uiState = uiState,
@@ -161,9 +195,12 @@ fun MainScreen(
         currentModel = currentModel,
         availableModels = availableModels,
         modelStatus = modelStatus,
-        onSendMessage = { text ->
-            chatViewModel.sendMessage(text) { sessionViewModel.refreshSessionList() }
+        onSendMessage = { text, attachments ->
+            chatViewModel.sendMessage(text, onSessionUpdated = { sessionViewModel.refreshSessionList() }, attachments = attachments)
         },
+        pendingAttachments = pendingAttachments,
+        onAttachmentSourceRequest = onAttachmentSourceRequest,
+        onRemoveAttachment = { attachment -> chatViewModel.removePendingAttachment(attachment) },
         onStopGeneration = {
             chatViewModel.stopGeneration()
         },
@@ -204,7 +241,10 @@ fun MainContent(
     currentModel: ModelInfo,
     availableModels: List<ModelInfo>,
     modelStatus: ModelStatusInfo = ModelStatusInfo(),
-    onSendMessage: (String) -> Unit,
+    onSendMessage: (String, List<Attachment>) -> Unit,
+    pendingAttachments: List<Attachment> = emptyList(),
+    onAttachmentSourceRequest: ((AttachmentSource) -> Unit)? = null,
+    onRemoveAttachment: ((Attachment) -> Unit)? = null,
     onStopGeneration: () -> Unit = {},
     onCreateNewChat: () -> Unit,
     onLoadSession: (ChatSession) -> Unit,
@@ -422,7 +462,12 @@ fun MainContent(
                     onTextInputChange = { textInput = it },
                     isLoading = uiState.isLoading,
                     onStopGeneration = onStopGeneration,
-                    onSendMessage = onSendMessage
+                    onSendMessage = onSendMessage,
+                    attachments = pendingAttachments,
+                    supportsVision = currentModel.supportsVision,
+                    supportsFileUploads = currentModel.supportsFileUploads,
+                    onAttachmentSourceRequest = onAttachmentSourceRequest,
+                    onRemoveAttachment = onRemoveAttachment
                 )
             }
         }
@@ -468,7 +513,7 @@ fun MainScreenPreview() {
                 ModelInfo.Local(id = "1", name = "Llama-3-8B", path = "/path/1", sizeBytes = 4_000_000_000L),
                 ModelInfo.Local(id = "2", name = "Mistral-7B", path = "/path/2", sizeBytes = 4_000_000_000L, supportsFileUploads = true)
             ),
-            onSendMessage = {},
+            onSendMessage = { _: String, _: List<Attachment> -> },
             onCreateNewChat = {},
             onLoadSession = {},
             onRenameSession = { _, _ -> },

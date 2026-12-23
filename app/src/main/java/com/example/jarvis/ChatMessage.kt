@@ -1,6 +1,7 @@
 package com.example.jarvis
 
 import com.example.jarvis.domain.toolcall.ToolCallRecord
+import com.example.jarvis.model.Attachment
 import java.util.UUID
 
 data class ChatMessage(
@@ -29,5 +30,17 @@ data class ChatMessage(
      * der State gilt pro Nachricht und wird bei jeder neuen Nutzernachricht
      * auf "normal:mode" zurückgesetzt.
      */
-    val stateChanges: List<String> = emptyList()
+    val stateChanges: List<String> = emptyList(),
+    /**
+     * Anhänge (Fotos/Dateien), die der Nutzer an diese Nachricht gehängt hat.
+     * Die Bytes liegen im internen Storage (filesDir/attachments/<sessionId>/),
+     * hier nur Metadaten + ggf. Text-Extrakt.
+     */
+    val attachments: List<Attachment> = emptyList(),
+    /**
+     * NUR zur Laufzeit: aufgelöste Base64-Bilder der [attachments], die von
+     * SendMessageUseCase ausschließlich für den Engine-Context gesetzt werden.
+     * Wird nie serialisiert und nie in der UI angezeigt.
+     */
+    val runtimeImages: List<String> = emptyList()
 )

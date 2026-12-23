@@ -21,16 +21,22 @@ class SimulatedChatEngine : ChatEngine {
 
     override suspend fun generateResponse(messages: List<ChatMessage>): String {
         val lastUserMessage = messages.lastOrNull { it.isUser }?.text ?: "nothing"
-        return "AI Response to: \"$lastUserMessage\" (Simuliert)"
+        return "AI Response to: \"$lastUserMessage\" (Simuliert)${attachmentSuffix(messages)}"
     }
 
     override fun generateResponseStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> = flow {
         val lastUserMessage = messages.lastOrNull { it.isUser }?.text ?: "nothing"
-        val fullResponse = "AI Response to: \"$lastUserMessage\" (Simuliert)"
+        val fullResponse = "AI Response to: \"$lastUserMessage\" (Simuliert)${attachmentSuffix(messages)}"
         emit(ChatStreamEvent(chunk = fullResponse))
     }
 
     override suspend fun testConnection(): Result<String> {
         return Result.success("Simulation active")
+    }
+
+    private fun attachmentSuffix(messages: List<ChatMessage>): String {
+        val lastUser = messages.lastOrNull { it.isUser } ?: return ""
+        if (lastUser.attachments.isEmpty()) return ""
+        return " (Simuliert: ${lastUser.attachments.size} Anhang/Anhänge empfangen)"
     }
 }

@@ -1,12 +1,20 @@
 package com.example.jarvis
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.jarvis.data.AttachmentStore
 import com.example.jarvis.domain.usecase.SendMessageUseCase
+import com.example.jarvis.model.Attachment
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -27,11 +35,19 @@ data class ChatUiState(
 class ChatViewModel @Inject constructor(
     private val modelManager: ModelManager,
     private val sendMessageUseCase: SendMessageUseCase,
-    private val sessionManager: SessionManager
+    private val sessionManager: SessionManager,
+    @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
+
+    /**
+     * Anhänge, die der Nutzer ausgewählt, aber noch nicht gesendet hat.
+     * Siehe [AttachmentStore]: die Bytes liegen schon im internen Storage.
+     */
+    private val _pendingAttachments = MutableStateFlow<List<Attachment>>(emptyList())
+    val pendingAttachments: StateFlow<List<Attachment>> = _pendingAttachments.asStateFlow()
 
     val currentModel: StateFlow<ModelInfo> = modelManager.currentModel
 
@@ -132,7 +148,11 @@ class ChatViewModel @Inject constructor(
         val currentActiveId = _uiState.value.activeSession?.id
         if (currentActiveId == sessionId) {
             stopGeneration()
+            _pendingAttachments.value = emptyList()
         }
+
+        // Anhänge der Session vom Disk entfernen (Pruning).
+        AttachmentStore.deleteSessionAttachments(appContext, sessionId)
 
         sessionManager.deleteSession(sessionId)
 
@@ -142,9 +162,77 @@ class ChatViewModel @Inject constructor(
         onSessionUpdated()
     }
 
-    fun sendMessage(text: String, onSessionUpdated: () -> Unit = {}) {
-        if (text.isBlank()) return
+    /** Fügt dem aktuellen Input Anhänge hinzu (Kompression passiert schon beim Auswählen). */
+    fun addPendingAttachments(attachments: List<Attachment>) {
+        if (attachments.isEmpty()) return
+        _pendingAttachments.update { current -> current + attachments }
+    }
+
+    /** Entfernt einen Anhang aus dem Pending-State UND von der Platte. */
+    fun removePendingAttachment(attachment: Attachment) {
+        AttachmentStore.deleteAttachment(appContext, _uiState.value.activeSession?.id ?: "", attachment)
+        _pendingAttachments.update { current -> current.filterNot { it.id == attachment.id } }
+    }
+
+    /** Leert den Pending-State inkl. Dateilöschung (z.B. bei Session-Wechsel). */
+    fun clearPendingAttachments() {
+        val sessionId = _uiState.value.activeSession?.id ?: return
+        _pendingAttachments.value.forEach { attachment ->
+            AttachmentStore.deleteAttachment(appContext, sessionId, attachment)
+        }
+        _pendingAttachments.value = emptyList()
+    }
+
+    /**
+     * Importiert Fotos vom Photo-Picker in den internen Storage (Kompression passiert hier sofort, nicht erst beim Senden) und
+     * hängt sie an den Pending-State.
+     */
+    fun importPhotos(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    AttachmentStore.importPhoto(appContext, activeAttachmentSessionId(), uri)
+                }
+            }
+            if (imported.isNotEmpty()) addPendingAttachments(imported)
+        }
+    }
+
+    /** Importiert eine Datei vom Document-Picker. */
+    fun importFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    AttachmentStore.importFile(appContext, activeAttachmentSessionId(), uri)
+                }
+            }
+            if (imported.isNotEmpty()) addPendingAttachments(imported)
+        }
+    }
+
+    /** Importiert ein direkt geliefertes Kamera-Bitmap (TakePicturePreview). */
+    fun importCameraPhoto(bitmap: Bitmap?) {
+        if (bitmap == null) return
+        viewModelScope.launch {
+            val attachment = withContext(Dispatchers.IO) {
+                AttachmentStore.importPhotoBitmap(appContext, activeAttachmentSessionId(), bitmap)
+            }
+            if (attachment != null) addPendingAttachments(listOf(attachment))
+        }
+    }
+
+    /** Session-ID für Anhangs-Storage: aktive Session, Fallback "default". */
+    private fun activeAttachmentSessionId(): String =
+        _uiState.value.activeSession?.id ?: AppState.currentActiveSessionId ?: "default"
+
+    fun sendMessage(text: String, onSessionUpdated: () -> Unit = {}, attachments: List<Attachment> = emptyList()) {
+        if (text.isBlank() && attachments.isEmpty()) return
         stopGeneration()
+
+        // Sofort leeren, damit während der Generierung der Anhang unten verschwindet
+        _pendingAttachments.value = emptyList()
 
         _uiState.update {
             it.copy(
@@ -163,6 +251,7 @@ class ChatViewModel @Inject constructor(
                     scope = viewModelScope,
                     currentSession = currentSession,
                     text = text,
+                    attachments = attachments,
                     onSessionUpdated = onSessionUpdated,
                     onUiStateUpdate = { newState ->
                         _uiState.value = newState
@@ -183,6 +272,10 @@ class ChatViewModel @Inject constructor(
             if (index == -1) return@synchronized
 
             val msgToDelete = currentSession.messages[index]
+            // Anhänge der gelöschten Nachricht vom Disk entfernen.
+            msgToDelete.attachments.forEach { attachment ->
+                AttachmentStore.deleteAttachment(appContext, currentSession.id, attachment)
+            }
             if (msgToDelete.isUser) {
                 // Remove user message
                 currentSession.messages.removeAt(index)

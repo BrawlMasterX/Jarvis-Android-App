@@ -260,7 +260,7 @@ class OllamaChatEngine(
     /**
      * Baut das JSON Payload für Ollama (/api/chat, /v1/chat/completions oder /api/generate).
      */
-    private fun buildJsonPayload(
+    internal fun buildJsonPayload(
         messages: List<ChatMessage>,
         stream: Boolean,
         effectiveModel: String,
@@ -309,7 +309,27 @@ class OllamaChatEngine(
                     else -> "assistant"
                 }
                 msgObj.put("role", role)
-                msgObj.put("content", msg.text)
+                if (msg.runtimeImages.isNotEmpty()) {
+                    if (isOpenAiEndpoint) {
+                        // OpenAI-kompatibel: content wird zu einem Array aus Text- und Bild-Parts.
+                        val parts = JSONArray()
+                        if (msg.text.isNotBlank()) {
+                            parts.put(JSONObject().put("type", "text").put("text", msg.text))
+                        }
+                        for (b64 in msg.runtimeImages) {
+                            parts.put(JSONObject()
+                                .put("type", "image_url")
+                                .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64")))
+                        }
+                        msgObj.put("content", parts)
+                    } else {
+                        // Ollama nativ: "images"-Feld mit Base64-Strings (ohne data:-Präfix).
+                        msgObj.put("content", msg.text)
+                        msgObj.put("images", JSONArray(msg.runtimeImages))
+                    }
+                } else {
+                    msgObj.put("content", msg.text)
+                }
                 jsonArray.put(msgObj)
             }
             payload.put("messages", jsonArray)

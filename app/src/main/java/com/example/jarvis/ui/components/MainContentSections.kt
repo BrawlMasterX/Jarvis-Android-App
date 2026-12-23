@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,6 +48,19 @@ import com.example.jarvis.ModelInfo
 import com.example.jarvis.ModelLibraryActivity
 import com.example.jarvis.ModelStatusInfo
 import com.example.jarvis.SettingsActivity
+import com.example.jarvis.AppState
+import com.example.jarvis.model.Attachment
+import com.example.jarvis.model.AttachmentSource
+import com.example.jarvis.model.AttachmentType
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -567,91 +583,369 @@ fun ChatMessageList(
 /**
  * Der Input-Bottom-Block: TextInput-Zeile mit Sende-/Stop-Button.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MessageInputBar(
     textInput: String,
     onTextInputChange: (String) -> Unit,
     isLoading: Boolean,
     onStopGeneration: () -> Unit,
-    onSendMessage: (String) -> Unit
+    onSendMessage: (String, List<Attachment>) -> Unit,
+    attachments: List<Attachment> = emptyList(),
+    supportsVision: Boolean = false,
+    supportsFileUploads: Boolean = false,
+    onAttachmentSourceRequest: ((AttachmentSource) -> Unit)? = null,
+    onRemoveAttachment: ((Attachment) -> Unit)? = null
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-    ) {
-        Surface(
-            tonalElevation = 4.dp,
-            shadowElevation = 8.dp,
-            shape = RoundedCornerShape(32.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextField(
-                    value = textInput,
-                    onValueChange = { onTextInputChange(it) },
-                    placeholder = {
-                        Text(
-                            "Nachricht an JARVIS...",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp, max = 150.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        disabledContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    shape = RoundedCornerShape(24.dp)
-                )
+    var showAttachSheet by remember { mutableStateOf(false) }
+    // Der "+"-Button erscheint nur, wenn das aktiven Modell die Capability hat
+    // (wie bei professionellen KIs: Upload-Option ist modellabhängig).
+    val attachmentsEnabled = (supportsVision || supportsFileUploads) && onAttachmentSourceRequest != null
+    val canSend = textInput.isNotBlank() || attachments.isNotEmpty()
 
-                IconButton(
-                    onClick = {
-                        if (isLoading) {
-                            onStopGeneration()
-                        } else if (textInput.isNotBlank()) {
-                            onSendMessage(textInput)
-                            onTextInputChange("")
-                        }
-                    },
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // Preview-Chips über dem Eingabefeld (Gemini-Stil)
+        if (attachments.isNotEmpty()) {
+            AttachmentChipsRow(
+                attachments = attachments,
+                onRemove = { attachment -> onRemoveAttachment?.invoke(attachment) }
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Surface(
+                tonalElevation = 4.dp,
+                shadowElevation = 8.dp,
+                shape = RoundedCornerShape(32.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isLoading) MaterialTheme.colorScheme.error
-                            else if (textInput.isNotBlank()) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                        )
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isLoading) {
-                        Box(
+                    // "+"-Button links (ChatGPT/Claude-Stil)
+                    if (attachmentsEnabled) {
+                        IconButton(
+                            onClick = { showAttachSheet = true },
                             modifier = Modifier
-                                .size(16.dp)
-                                .background(MaterialTheme.colorScheme.onError, RoundedCornerShape(3.dp))
-                        )
-                    } else {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Senden",
-                            tint = if (textInput.isNotBlank()) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                                .size(48.dp)
+                                .clip(CircleShape)
+                        ) {
+                            Icon(
+                                Icons.Default.Add,
+                                contentDescription = "Anhang hinzufügen",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    TextField(
+                        value = textInput,
+                        onValueChange = { onTextInputChange(it) },
+                        placeholder = {
+                            Text(
+                                "Nachricht an JARVIS...",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp, max = 150.dp),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        shape = RoundedCornerShape(24.dp)
+                    )
+
+                    IconButton(
+                        onClick = {
+                            if (isLoading) {
+                                onStopGeneration()
+                            } else if (canSend) {
+                                onSendMessage(textInput, attachments)
+                                onTextInputChange("")
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isLoading) MaterialTheme.colorScheme.error
+                                else if (canSend) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                            )
+                    ) {
+                        if (isLoading) {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .background(MaterialTheme.colorScheme.onError, RoundedCornerShape(3.dp))
+                            )
+                        } else {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Senden",
+                                tint = if (canSend) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
         }
     }
+
+    // Auswahl-BottomSheet: Galerie / Kamera / Datei — nur was das Modell kann.
+    if (showAttachSheet && onAttachmentSourceRequest != null) {
+        ModalBottomSheet(
+            onDismissRequest = { showAttachSheet = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                Text(
+                    "Hinzufügen",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                if (supportsVision) {
+                    AttachmentSourceTile(
+                        emoji = "🖼️",
+                        title = "Foto auswählen",
+                        subtitle = "Aus der Galerie öffnen",
+                        onClick = {
+                            showAttachSheet = false
+                            onAttachmentSourceRequest(AttachmentSource.GALLERY)
+                        }
+                    )
+                    AttachmentSourceTile(
+                        emoji = "📷",
+                        title = "Kamera",
+                        subtitle = "Foto aufnehmen",
+                        onClick = {
+                            showAttachSheet = false
+                            onAttachmentSourceRequest(AttachmentSource.CAMERA)
+                        }
+                    )
+                }
+                if (supportsFileUploads) {
+                    AttachmentSourceTile(
+                        emoji = "📄",
+                        title = "Datei",
+                        subtitle = "Dokument aus dem Storage öffnen",
+                        onClick = {
+                            showAttachSheet = false
+                            onAttachmentSourceRequest(AttachmentSource.FILE)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Eine große klickbare Kachel im Anhang-BottomSheet.
+ */
+@Composable
+private fun AttachmentSourceTile(
+    emoji: String,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(emoji, fontSize = 24.sp)
+            Spacer(modifier = Modifier.width(16.dp))
+            Column {
+                Text(title, fontWeight = FontWeight.SemiBold)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Horizontal scrollbare Reihe mit Anhang-Preview-Chips über dem Input-Feld.
+ */
+@Composable
+private fun AttachmentChipsRow(
+    attachments: List<Attachment>,
+    onRemove: (Attachment) -> Unit
+) {
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(attachments, key = { it.id }) { attachment ->
+            AttachmentChip(attachment = attachment, onRemove = { onRemove(attachment) })
+        }
+    }
+}
+
+/**
+ * Einzelner Anhang-Chip: Thumbnail (Foto) bzw. Datei-Icon + Name + Größe, mit ❌.
+ */
+@Composable
+private fun AttachmentChip(
+    attachment: Attachment,
+    onRemove: () -> Unit
+) {
+    val context = LocalContext.current
+    var showLightbox by remember { mutableStateOf(false) }
+
+    val file = remember(attachment.fileName) {
+        com.example.jarvis.data.AttachmentStore.findAttachmentFile(context, attachment.fileName)
+    }
+    val thumbnail = if (attachment.type == AttachmentType.PHOTO && file != null) {
+        rememberPhotoThumbnail(file)
+    } else null
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.height(56.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (attachment.type == AttachmentType.PHOTO) {
+                if (thumbnail != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showLightbox = true }
+                    ) {
+                        Image(
+                            bitmap = thumbnail,
+                            contentDescription = attachment.originalName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                } else {
+                    Text("📷", fontSize = 20.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                }
+            } else {
+                Text("📄", fontSize = 20.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                Column(modifier = Modifier.widthIn(max = 140.dp)) {
+                    Text(
+                        attachment.originalName,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        formatAttachmentSize(attachment.sizeBytes),
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Anhang entfernen",
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    if (showLightbox) {
+        val largeBitmap = remember(file) {
+            file?.absolutePath?.let { path ->
+                runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+            }
+        }
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showLightbox = false }) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.9f))
+                    .clickable { showLightbox = false },
+                contentAlignment = Alignment.Center
+            ) {
+                if (largeBitmap != null) {
+                    Image(
+                        bitmap = largeBitmap,
+                        contentDescription = attachment.originalName,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                    )
+                } else {
+                    Text("Bild konnte nicht geladen werden", color = Color.White)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Lädt lazy einen stark runterskalierten Thumbnail für einen Anhang-Foto.
+ */
+@Composable
+private fun rememberPhotoThumbnail(file: File): ImageBitmap? {
+    var bitmap by remember(file) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(file) {
+        bitmap = withContext(Dispatchers.IO) {
+            if (file.exists()) {
+                BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+            } else null
+        }
+    }
+    return bitmap
+}
+
+/** Menschlich lesbare Dateigröße für Chips. */
+internal fun formatAttachmentSize(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> String.format(java.util.Locale.getDefault(), "%.1f KB", bytes / 1024.0)
+    else -> String.format(java.util.Locale.getDefault(), "%.1f MB", bytes / (1024.0 * 1024.0))
 }
 
 /**
