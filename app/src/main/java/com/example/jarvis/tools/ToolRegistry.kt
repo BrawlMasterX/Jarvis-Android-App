@@ -81,9 +81,10 @@ object ToolRegistry {
             }
 
             // Bekannte Tool-Klassen im Package explizit hinzufügen (Fallback für getrennte Test/Main Classpaths)
-            classNames.add("com.example.jarvis.tools.SetTitleTool")
             classNames.add("com.example.jarvis.tools.WebSearchTool")
             classNames.add("com.example.jarvis.tools.ReadAttachmentTool")
+            classNames.add("com.example.jarvis.tools.GetTimeTool")
+
 
             for (className in classNames) {
                 try {
@@ -107,9 +108,9 @@ object ToolRegistry {
         }
 
         if (tools.isEmpty()) {
-            registerToolSafely { SetTitleTool() }
             registerToolSafely { WebSearchTool() }
             registerToolSafely { ReadAttachmentTool() }
+            registerToolSafely { GetTimeTool() }
         }
     }
 

@@ -6,14 +6,16 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.net.URLDecoder
 import java.net.URLEncoder
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Test-Version: Sucht bis zu 3 URLs und lädt + extrahiert alle 3 parallel
- * mit bis zu 3.000 Zeichen Haupttext pro Treffer.
+ * Sucht bis zu 3 URLs über DuckDuckGo HTML und lädt + extrahiert alle 3 parallel
+ * mit bis zu 1.500 Zeichen Haupttext pro Treffer.
  */
 class WebSearchTool : Tool {
 
@@ -47,29 +49,44 @@ class WebSearchTool : Tool {
         return withContext(Dispatchers.IO) {
             try {
                 val startMs = System.currentTimeMillis()
-                val results = searchTopUrls(query = query, maxResults = 3)                      // Einstellung wie viele Seiten
+                val results = searchTopUrls(query = query, maxResults = 3) // Einstellung wie viele Seiten
                 if (results.isEmpty()) {
                     return@withContext "Keine Ergebnisse gefunden."
                 }
 
-                // Alle 3 URLs parallel abrufen und Haupttext extrahieren
-                val extractedSections = coroutineScope {
-                    results.mapIndexed { idx, item ->
-                        async(Dispatchers.IO) {
-                            val pageText = fetchAndExtractText(item.url, maxChars = 1500)       // Einstellung wie viele zeichen pro Seite
-                            buildString {
-                                appendLine("=== ERGEBNIS ${idx + 1}: ${item.title} ===")
-                                appendLine("URL: ${item.url}")
-                                appendLine(pageText)
+                // Alle 3 URLs parallel abrufen und Haupttext extrahieren (mit hartem Zeitlimit für die Gruppe)
+                val extractedSections = withTimeoutOrNull(2200L.milliseconds) {
+                    coroutineScope {
+                        results.mapIndexed { idx, item ->
+                            async(Dispatchers.IO) {
+                                try {
+                                    val pageText = fetchAndExtractText(item.url, maxChars = 1500) // Einstellung wie viele Zeichen pro Seite
+                                    buildString {
+                                        appendLine("=== ERGEBNIS ${idx + 1}: ${item.title} ===")
+                                        appendLine("URL: ${item.url}")
+                                        append(pageText)
+                                    }
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Fehler bei URL ${item.url}: ${e.message}")
+                                    buildString {
+                                        appendLine("=== ERGEBNIS ${idx + 1}: ${item.title} ===")
+                                        appendLine("URL: ${item.url}")
+                                        append("[Konnte URL nicht laden]")
+                                    }
+                                }
                             }
-                        }
-                    }.awaitAll()
+                        }.awaitAll()
+                    }
                 }
 
                 val elapsedMs = System.currentTimeMillis() - startMs
                 Log.d(TAG, "Parallele Suche + Extraktion für '$query' dauerte ${elapsedMs}ms")
 
-                extractedSections.joinToString("\n\n").trim()
+                if (extractedSections == null || extractedSections.isEmpty()) {
+                    "Zeitlimit bei der Websuche für '$query' überschritten."
+                } else {
+                    extractedSections.joinToString("\n\n").trim()
+                }
             } catch (e: Exception) {
                 val err = "Fehler bei der Websuche: ${e.message ?: "Unbekannter Fehler"}"
                 Log.e(TAG, err, e)
@@ -83,7 +100,7 @@ class WebSearchTool : Tool {
         val response = Jsoup.connect(searchUrl)
             .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
             .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
-            .timeout(3000)
+            .timeout(2000)
             .execute()
 
         if (response.statusCode() !in 200..299) {
@@ -100,7 +117,7 @@ class WebSearchTool : Tool {
             val title = titleEl.text().trim().ifBlank { "Ohne Titel" }
             val cleanUrl = extractRealUrl(titleEl.attr("href")).trim()
 
-            if (cleanUrl.startsWith("http")) {
+            if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
                 items.add(SearchResultItem(title = title, url = cleanUrl))
             }
         }
@@ -113,7 +130,7 @@ class WebSearchTool : Tool {
             val doc = Jsoup.connect(url)
                 .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                 .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
-                .timeout(2500)
+                .timeout(1800)
                 .followRedirects(true)
                 .get()
 
@@ -149,17 +166,18 @@ class WebSearchTool : Tool {
     }
 
     private fun extractRealUrl(ddgHref: String): String {
-        return if (ddgHref.contains("uddg=")) {
+        val normalized = if (ddgHref.startsWith("//")) "https:$ddgHref" else ddgHref
+        return if (normalized.contains("uddg=")) {
             try {
-                val start = ddgHref.indexOf("uddg=") + 5
-                var end = ddgHref.indexOf("&", start)
-                if (end == -1) end = ddgHref.length
-                URLDecoder.decode(ddgHref.substring(start, end), "UTF-8")
+                val start = normalized.indexOf("uddg=") + 5
+                var end = normalized.indexOf("&", start)
+                if (end == -1) end = normalized.length
+                URLDecoder.decode(normalized.substring(start, end), "UTF-8")
             } catch (_: Exception) {
-                ddgHref
+                normalized
             }
         } else {
-            ddgHref
+            normalized
         }
     }
 }
