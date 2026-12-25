@@ -16,6 +16,12 @@ class GetTimeTool : Tool {
     override val description: String = "Liefert die aktuelle Systemzeit und das Datum des Handys. Die Sekunden sind meist unnötig"
     override val parameters: Map<String, Any> = emptyMap()
 
+    /** Tool-eigene Prompt-Regeln — vom ToolPromptBuilder generisch eingesammelt. */
+    override val promptRules: String = """
+        AKTUELLE ZEIT / DATUM (<get:time>):
+        - Bei Fragen nach der aktuellen Uhrzeit oder dem aktuellen Datum rufe <get:time> auf — errate die Zeit NIEMALS selbst.
+    """.trimIndent()
+
     override suspend fun execute(args: JSONObject, context: ToolContext): String {
         Log.d(TAG, "$TAG.execute aufgerufen")
 

@@ -28,6 +28,15 @@ class OpenUrlTool : Tool {
         ),
     )
 
+    /** Tool-eigene Prompt-Regeln — vom ToolPromptBuilder generisch eingesammelt. */
+    override val promptRules: String = """
+        WEBSEITE / URL ÖFFNEN (<open:url>):
+        - Wenn der Nutzer eine Webadresse (http://, https:// oder www.) nennt oder dich bittet eine Webseite/einen Link zu lesen, DARFST DU DIE URL NICHT EINFACH REPETIEREN ODER SAGEN DASS DU SIE NICHT ÖFFNEN KANNST.
+        - Du MUSST SOFORT das Werkzeug <open:url> aufrufen!
+        - Beispiel: Nutzer fragt "Was steht auf https://example.com/seite?"
+          Deine Antwort: <open:url>{"text":"https://example.com/seite"}</open:url>
+    """.trimIndent()
+
     override suspend fun execute(args: JSONObject, context: ToolContext): String {
         val rawUrl = (ToolArgs.extractValue(args) ?: "").trim()
         Log.d(TAG, "OpenUrlTool.execute aufgerufen mit url='$rawUrl'")

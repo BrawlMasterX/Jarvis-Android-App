@@ -3,10 +3,10 @@ package com.example.jarvis.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -14,11 +14,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,21 +28,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.sp
 import com.example.jarvis.R
 import com.example.jarvis.ChatMessage
-
+import com.example.jarvis.model.Attachment
+import com.example.jarvis.model.AttachmentType
+import com.example.jarvis.tools.MathEngine
+import com.example.jarvis.data.AttachmentStore
+import com.example.jarvis.util.FileUtil
 
 val CopyIcon = ImageVector.Builder(
     name = "Copy",
@@ -90,21 +92,19 @@ sealed class MarkdownBlock {
     data class ListItem(val isNumbered: Boolean, val number: String, val text: String) : MarkdownBlock()
 }
 
-fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
+fun parseMarkdownBlocks(rawText: String): List<MarkdownBlock> {
+    val cleaned = MathEngine.cleanLaTeX(rawText)
+    val lines = cleaned.lines()
     val blocks = mutableListOf<MarkdownBlock>()
-    val lines = raw.lines()
+    val currentParagraphLines = mutableListOf<String>()
     var inCodeBlock = false
-    var currentCodeLang = ""
-    val codeBuffer = StringBuilder()
-    val paragraphBuffer = StringBuilder()
+    var codeBlockLang = ""
+    val codeBlockLines = mutableListOf<String>()
 
     fun flushParagraph() {
-        if (paragraphBuffer.isNotEmpty()) {
-            val text = paragraphBuffer.toString().trim()
-            if (text.isNotEmpty()) {
-                blocks.add(MarkdownBlock.Paragraph(text))
-            }
-            paragraphBuffer.clear()
+        if (currentParagraphLines.isNotEmpty()) {
+            blocks.add(MarkdownBlock.Paragraph(currentParagraphLines.joinToString("\n")))
+            currentParagraphLines.clear()
         }
     }
 
@@ -112,206 +112,82 @@ fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
         val trimmed = line.trim()
         if (trimmed.startsWith("```")) {
             if (inCodeBlock) {
-                blocks.add(MarkdownBlock.CodeBlock(currentCodeLang, codeBuffer.toString().trimEnd()))
-                codeBuffer.clear()
-                currentCodeLang = ""
+                blocks.add(MarkdownBlock.CodeBlock(codeBlockLang, codeBlockLines.joinToString("\n")))
+                codeBlockLines.clear()
                 inCodeBlock = false
             } else {
                 flushParagraph()
                 inCodeBlock = true
-                currentCodeLang = trimmed.removePrefix("```").trim()
+                codeBlockLang = trimmed.removePrefix("```").trim()
             }
             continue
         }
 
         if (inCodeBlock) {
-            codeBuffer.append(line).append("\n")
+            codeBlockLines.add(line)
             continue
         }
 
         if (trimmed.startsWith("#")) {
-            val hashCount = trimmed.takeWhile { it == '#' }.length
-            if (hashCount in 1..6 && trimmed.getOrNull(hashCount) == ' ') {
-                flushParagraph()
-                val headerText = trimmed.drop(hashCount + 1).trim()
-                blocks.add(MarkdownBlock.Header(hashCount, headerText))
-                continue
-            }
-        }
-
-        if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
             flushParagraph()
-            blocks.add(MarkdownBlock.ListItem(isNumbered = false, number = "", text = trimmed.drop(2).trim()))
+            val level = trimmed.takeWhile { it == '#' }.length
+            val text = trimmed.drop(level).trim()
+            blocks.add(MarkdownBlock.Header(level, text))
             continue
         }
 
-        val numberedMatch = Regex("^(\\d+)\\.\\s+(.*)").find(trimmed)
-        if (numberedMatch != null) {
+        val bulletMatch = Regex("""^([*•-]|\d+[.)])\s+(.*)$""").matchEntire(trimmed)
+        if (bulletMatch != null) {
             flushParagraph()
-            val num = numberedMatch.groupValues[1]
-            val itemText = numberedMatch.groupValues[2]
-            blocks.add(MarkdownBlock.ListItem(isNumbered = true, number = num, text = itemText))
+            val prefix = bulletMatch.groupValues[1]
+            val content = bulletMatch.groupValues[2]
+            val isNumbered = prefix.any { it.isDigit() }
+            val numStr = if (isNumbered) prefix.filter { it.isDigit() } else ""
+            blocks.add(MarkdownBlock.ListItem(isNumbered, numStr, content))
             continue
         }
 
         if (trimmed.isEmpty()) {
             flushParagraph()
         } else {
-            if (paragraphBuffer.isNotEmpty()) {
-                paragraphBuffer.append("\n")
-            }
-            paragraphBuffer.append(line)
+            currentParagraphLines.add(line)
         }
     }
 
     if (inCodeBlock) {
-        blocks.add(MarkdownBlock.CodeBlock(currentCodeLang, codeBuffer.toString().trimEnd()))
-    } else {
-        flushParagraph()
+        blocks.add(MarkdownBlock.CodeBlock(codeBlockLang, codeBlockLines.joinToString("\n")))
     }
-
+    flushParagraph()
     return blocks
 }
 
-fun buildInlineMarkdownAnnotatedString(text: String, textColor: Color): AnnotatedString {
+fun buildInlineMarkdownAnnotatedString(text: String): AnnotatedString {
     return buildAnnotatedString {
-        var i = 0
-        val len = text.length
-
-        while (i < len) {
-            // Inline Code `code`
-            if (text[i] == '`') {
-                val end = text.indexOf('`', i + 1)
-                if (end != -1) {
-                    val codeContent = text.substring(i + 1, end)
-                    pushStyle(
-                        SpanStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Medium,
-                            background = Color(0x22808080),
-                            fontSize = 14.sp
-                        )
-                    )
-                    append(codeContent)
-                    pop()
-                    i = end + 1
-                    continue
-                }
-            }
-
-            // Bold & Italic ***text*** or ___text___
-            if (text.startsWith("***", i) || text.startsWith("___", i)) {
-                val tag = text.substring(i, i + 3)
-                val end = text.indexOf(tag, i + 3)
-                if (end != -1) {
-                    val content = text.substring(i + 3, end)
-                    pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic))
-                    append(content)
-                    pop()
-                    i = end + 3
-                    continue
-                }
-            }
-
-            // Bold **text** or __text__
-            if (text.startsWith("**", i) || text.startsWith("__", i)) {
-                val tag = text.substring(i, i + 2)
-                val end = text.indexOf(tag, i + 2)
-                if (end != -1) {
-                    val content = text.substring(i + 2, end)
-                    pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                    append(content)
-                    pop()
-                    i = end + 2
-                    continue
-                }
-            }
-
-            // Italic *text* or _text_
-            if (text[i] == '*' || text[i] == '_') {
-                val tag = text[i].toString()
-                val end = text.indexOf(tag, i + 1)
-                if (end != -1 && end > i + 1 && text[end - 1] != ' ') {
-                    val content = text.substring(i + 1, end)
-                    pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-                    append(content)
-                    pop()
-                    i = end + 1
-                    continue
-                }
-            }
-
-            append(text[i])
-            i++
-        }
+        append(text)
     }
 }
 
 @Composable
 fun CodeBlockView(language: String, code: String) {
-    val context = LocalContext.current
-    var copied by remember { mutableStateOf(false) }
-
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF1E1E2E),
-        border = BorderStroke(1.dp, Color(0xFF313244)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
     ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF181825))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            if (language.isNotBlank()) {
                 Text(
-                    text = language.ifBlank { "code" },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFFCDD6F4),
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold
+                    text = language,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = 4.dp)
                 )
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Code", code))
-                            copied = true
-                        }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (copied) Icons.Default.Check else CopyIcon,
-                        contentDescription = "Code kopieren",
-                        tint = if (copied) Color(0xFFA6E3A1) else Color(0xFFBAC2DE),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (copied) "Kopiert" else "Kopieren",
-                        fontSize = 12.sp,
-                        color = if (copied) Color(0xFFA6E3A1) else Color(0xFFBAC2DE),
-                        fontWeight = FontWeight.Medium
-                    )
-                }
             }
-
             Text(
                 text = code,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 13.sp,
-                color = Color(0xFFCDD6F4),
-                lineHeight = 18.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp)
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
     }
@@ -341,7 +217,7 @@ fun FormattedMarkdownText(
                         else -> 16.sp
                     }
                     Text(
-                        text = buildInlineMarkdownAnnotatedString(block.text, textColor),
+                        text = buildInlineMarkdownAnnotatedString(block.text),
                         fontSize = fontSize,
                         fontWeight = FontWeight.Bold,
                         color = textColor,
@@ -362,7 +238,7 @@ fun FormattedMarkdownText(
                             modifier = Modifier.width(20.dp)
                         )
                         Text(
-                            text = buildInlineMarkdownAnnotatedString(block.text, textColor),
+                            text = buildInlineMarkdownAnnotatedString(block.text),
                             fontSize = 15.sp,
                             color = textColor,
                             lineHeight = 22.sp,
@@ -373,7 +249,7 @@ fun FormattedMarkdownText(
                 is MarkdownBlock.Paragraph -> {
                     if (block.text.isNotBlank()) {
                         Text(
-                            text = buildInlineMarkdownAnnotatedString(block.text, textColor),
+                            text = buildInlineMarkdownAnnotatedString(block.text),
                             fontSize = 15.sp,
                             color = textColor,
                             lineHeight = 22.sp
@@ -386,53 +262,41 @@ fun FormattedMarkdownText(
 }
 
 @Composable
-private fun ThinkingBlock(message: ChatMessage) {
+fun ThinkingBlock(message: ChatMessage) {
     if (message.thinkingText.isNullOrBlank()) return
-    val isThinkingActive = message.text.isBlank() && message.postToolText.isNullOrBlank()
-    var thinkingExpanded by remember(message.id) { mutableStateOf(isThinkingActive) }
+    var expanded by remember { mutableStateOf(false) }
+
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
         modifier = Modifier
-            .widthIn(max = 320.dp)
-            .padding(bottom = 6.dp, top = 2.dp)
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = { expanded = !expanded })
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(10.dp)) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { thinkingExpanded = !thinkingExpanded }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = if (isThinkingActive) "🧠 Denken (wird generiert...)" else "🧠 Denken",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "🧠 Denkprozess (${if (expanded) "ausblenden" else "anzeigen"})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
-                Icon(
-                    imageVector = if (thinkingExpanded) {
-                        Icons.Default.KeyboardArrowUp
-                    } else {
-                        Icons.Default.KeyboardArrowDown
-                    },
-                    contentDescription = if (thinkingExpanded) {
-                        "Denkblock einklappen"
-                    } else {
-                        "Denkblock ausklappen"
-                    },
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
-            if (thinkingExpanded) {
+            if (expanded) {
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = message.thinkingText,
+                    text = MathEngine.cleanLaTeX(message.thinkingText),
                     style = MaterialTheme.typography.bodySmall,
-                    fontStyle = FontStyle.Italic,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    fontStyle = FontStyle.Italic,
+                    lineHeight = 18.sp
                 )
             }
         }
@@ -472,7 +336,13 @@ fun MessageBubble(
         RoundedCornerShape(20.dp, 20.dp, 20.dp, 4.dp)
     }
 
-    val displayText = message.text
+    val displayText = MathEngine.cleanLaTeX(message.text)
+    val postText = message.postToolText?.let { MathEngine.cleanLaTeX(it) }
+    val fullCopyText = listOfNotNull(
+        message.text.takeIf { it.isNotBlank() },
+        message.postToolText?.takeIf { it.isNotBlank() }
+    ).joinToString("\n\n")
+
     val hasToolCalls = !isUser && message.toolCalls.isNotEmpty()
 
     Column(
@@ -490,8 +360,6 @@ fun MessageBubble(
             )
         }
 
-        // 0. State-Wechsel-Chips: kleines Feld, das NUR diese eine Nachricht betrifft
-        //    (pro Nachricht wird der State bei neuer Nutzernachricht zurückgesetzt).
         if (!isUser && message.stateChanges.isNotEmpty()) {
             ThinkStateChips(
                 stateChanges = message.stateChanges,
@@ -499,17 +367,112 @@ fun MessageBubble(
             )
         }
 
-        // 1. Wenn KEINE Tool-Calls vorhanden sind, Denkblock oben vor dem Antwort-Text anzeigen
         if (!isUser && !hasToolCalls) {
             ThinkingBlock(message)
         }
 
-        if (isUser || displayText.isNotBlank()) {
+        Box {
+            Surface(
+                shape = shape,
+                color = bubbleColor,
+                shadowElevation = if (isUser) 2.dp else 0.dp,
+                modifier = Modifier
+                    .widthIn(max = 320.dp)
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = { menuExpanded = true }
+                    )
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    if (isUser) {
+                        Column {
+                            if (message.attachments.isNotEmpty()) {
+                                MessageAttachmentRow(
+                                    attachments = message.attachments,
+                                    onPrimaryContent = false
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
+                            Text(
+                                text = displayText,
+                                color = textColor,
+                                fontSize = 16.sp,
+                                lineHeight = 24.sp
+                            )
+                        }
+                    } else {
+                        if (displayText.isNotBlank()) {
+                            FormattedMarkdownText(
+                                markdownText = displayText,
+                                textColor = textColor
+                            )
+                        }
+                    }
+                }
+            }
+
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Kopieren") },
+                    onClick = {
+                        menuExpanded = false
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Message", fullCopyText))
+                        onCopy(fullCopyText)
+                    },
+                    leadingIcon = { Icon(CopyIcon, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                )
+
+                if (isUser) {
+                    DropdownMenuItem(
+                        text = { Text("Bearbeiten") },
+                        onClick = {
+                            menuExpanded = false
+                            onEdit(message)
+                        },
+                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    )
+
+                    DropdownMenuItem(
+                        text = { Text("Löschen", color = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menuExpanded = false
+                            onDelete(message)
+                        },
+                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
+                    )
+                } else {
+                    DropdownMenuItem(
+                        text = { Text("Wiederholen") },
+                        onClick = {
+                            menuExpanded = false
+                            onRegenerate(message)
+                        },
+                        leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    )
+                }
+            }
+        }
+
+        if (hasToolCalls) {
+            ToolCallCard(
+                toolCalls = message.toolCalls,
+                modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+            )
+            ThinkingBlock(message)
+        }
+
+        if (!isUser && !postText.isNullOrBlank()) {
             Box {
                 Surface(
                     shape = shape,
                     color = bubbleColor,
-                    shadowElevation = if (isUser) 2.dp else 0.dp,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .widthIn(max = 320.dp)
                         .combinedClickable(
@@ -520,105 +483,8 @@ fun MessageBubble(
                     Box(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
-                        if (isUser) {
-                            Column {
-                                // Anhang-Chips (Foto/Datei) über dem Nutzertext
-                                if (message.attachments.isNotEmpty()) {
-                                    MessageAttachmentRow(
-                                        attachments = message.attachments,
-                                        onPrimaryContent = false
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                }
-                                Text(
-                                    text = displayText,
-                                    color = textColor,
-                                    fontSize = 16.sp,
-                                    lineHeight = 24.sp
-                                )
-                            }
-                        } else {
-                            FormattedMarkdownText(
-                                markdownText = displayText,
-                                textColor = textColor
-                            )
-                        }
-                    }
-                }
-
-                // Dropdown menu on long press
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Kopieren") },
-                        onClick = {
-                            menuExpanded = false
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Message", displayText))
-                            onCopy(displayText)
-                        },
-                        leadingIcon = { Icon(CopyIcon, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                    )
-
-                    if (isUser) {
-                        DropdownMenuItem(
-                            text = { Text("Bearbeiten") },
-                            onClick = {
-                                menuExpanded = false
-                                onEdit(message)
-                            },
-                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                        )
-
-                        DropdownMenuItem(
-                            text = { Text("Löschen", color = MaterialTheme.colorScheme.error) },
-                            onClick = {
-                                menuExpanded = false
-                                onDelete(message)
-                            },
-                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
-                        )
-                    } else {
-                        DropdownMenuItem(
-                            text = { Text("Wiederholen") },
-                            onClick = {
-                                menuExpanded = false
-                                onRegenerate(message)
-                            },
-                            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Tool Call Card(s)
-        if (hasToolCalls) {
-            ToolCallCard(
-                toolCalls = message.toolCalls,
-                modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
-            )
-            // Wenn Tool-Calls vorhanden sind, gehört der Denkblock DIREKT HINTER die Tool-Card (vor die finale Antwort)!
-            ThinkingBlock(message)
-        }
-
-        // 3. Second text bubble: postToolText (Final answer after tool call)
-        if (!isUser && !message.postToolText.isNullOrBlank()) {
-            Box {
-                Surface(
-                    shape = shape,
-                    color = bubbleColor,
-                    shadowElevation = 0.dp,
-                    modifier = Modifier
-                        .widthIn(max = 320.dp)
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                    ) {
                         FormattedMarkdownText(
-                            markdownText = message.postToolText,
+                            markdownText = postText,
                             textColor = textColor
                         )
                     }
@@ -628,24 +494,16 @@ fun MessageBubble(
     }
 }
 
-/**
- * Kompakte Anhang-Chip-Reihe (Foto/Datei) innerhalb einer Nachrichtenfalle.
- * [onPrimaryContent] = true färbt die Chips für dunkle Bubble-Hintergründe (Nutzer).
- */
-/**
- * Kompakte Anhang-Anzeige (Foto-Thumbnails ohne Klick + anklickbare Datei-Chips) in Chat-Bubbles.
- * Bilder sind bewusst nur Mini-Vorschau; Dateien öffnen den Originalinhalt per ACTION_VIEW.
- */
 @Composable
 fun MessageAttachmentRow(
-    attachments: List<com.example.jarvis.model.Attachment>,
+    attachments: List<Attachment>,
     onPrimaryContent: Boolean = true
 ) {
     val context = LocalContext.current
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val photos = attachments.filter { it.type == com.example.jarvis.model.AttachmentType.PHOTO }
-        val files = attachments.filter { it.type == com.example.jarvis.model.AttachmentType.FILE }
+        val photos = attachments.filter { it.type == AttachmentType.PHOTO }
+        val files = attachments.filter { it.type == AttachmentType.FILE }
 
         if (photos.isNotEmpty()) {
             Row(
@@ -654,7 +512,7 @@ fun MessageAttachmentRow(
             ) {
                 photos.forEach { photo ->
                     val file = remember(photo.fileName) {
-                        com.example.jarvis.data.AttachmentStore.findAttachmentFile(context, photo.fileName)
+                        AttachmentStore.findAttachmentFile(context, photo.fileName)
                     }
                     val bitmap = remember(file) {
                         file?.absolutePath?.let { path ->
@@ -667,10 +525,10 @@ fun MessageAttachmentRow(
                                 .size(72.dp)
                                 .clip(RoundedCornerShape(10.dp))
                         ) {
-                            androidx.compose.foundation.Image(
+                            Image(
                                 bitmap = bitmap.asImageBitmap(),
                                 contentDescription = photo.originalName,
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -691,10 +549,9 @@ fun MessageAttachmentRow(
                 shape = RoundedCornerShape(10.dp),
                 color = chipBg,
                 modifier = Modifier.clickable {
-                    // Originaldatei in externem Viewer öffnen (FileProvider-URI + MIME-Typ)
-                    val file = com.example.jarvis.data.AttachmentStore.findAttachmentFile(context, attachment.fileName)
+                    val file = AttachmentStore.findAttachmentFile(context, attachment.fileName)
                     if (file != null) {
-                        com.example.jarvis.util.FileUtil.openFileExternally(context, file, attachment.mimeType)
+                        FileUtil.openFileExternally(context, file, attachment.mimeType)
                     }
                 }
             ) {
@@ -713,7 +570,7 @@ fun MessageAttachmentRow(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        formatAttachmentSize(attachment.sizeBytes),
+                        formatAttachmentSizeBytes(attachment.sizeBytes),
                         fontSize = 11.sp,
                         color = if (onPrimaryContent) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -721,11 +578,16 @@ fun MessageAttachmentRow(
             }
         }
     }
+}
 
+private fun formatAttachmentSizeBytes(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> String.format(java.util.Locale.getDefault(), "%.1f KB", bytes / 1024.0)
+    else -> String.format(java.util.Locale.getDefault(), "%.1f MB", bytes / (1024.0 * 1024.0))
 }
 
 @Composable
-fun PhotoChip(photo: com.example.jarvis.model.Attachment, onPrimaryContent: Boolean) {
+fun PhotoChip(photo: Attachment, onPrimaryContent: Boolean) {
     val chipBg = if (onPrimaryContent) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -787,7 +649,6 @@ fun EditMessageDialog(
 fun ChatEmptyState() {
     val infiniteTransition = rememberInfiniteTransition(label = "JarvisHudAnimation")
 
-    // 1. Äußerer Ring: Langsam im Uhrzeigersinn (15 Sekunden)
     val rotationOuter by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
@@ -798,7 +659,6 @@ fun ChatEmptyState() {
         label = "OuterRotation"
     )
 
-    // 2. Mittlerer Ring: Schneller gegen den Uhrzeigersinn (9 Sekunden)
     val rotationMiddle by infiniteTransition.animateFloat(
         initialValue = 360f,
         targetValue = 0f,
@@ -809,7 +669,6 @@ fun ChatEmptyState() {
         label = "MiddleRotation"
     )
 
-    // 3. Haupt-Puls für die Ringe (jetzt mit noch mehr Dynamik)
     val scalePulse by infiniteTransition.animateFloat(
         initialValue = 0.92f,
         targetValue = 1.08f,
@@ -820,7 +679,6 @@ fun ChatEmptyState() {
         label = "HudPulse"
     )
 
-    // 4. Versetzter Puls für den Hintergrund/Kern
     val bgPulse by infiniteTransition.animateFloat(
         initialValue = 0.96f,
         targetValue = 1.04f,
@@ -838,12 +696,10 @@ fun ChatEmptyState() {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Box ohne Hintergrund-Kreis, dient nur noch als Layout-Container für die Ebenen
         Box(
-            modifier = Modifier.size(160.dp), // Größerer Container für ein großes Icon
+            modifier = Modifier.size(160.dp),
             contentAlignment = Alignment.Center
         ) {
-            // Ebene 1: Hintergrund & fester Kern (jetzt in groß: 160.dp)
             Icon(
                 painter = painterResource(id = R.drawable.ic_jarvis_bg),
                 contentDescription = null,
@@ -853,7 +709,6 @@ fun ChatEmptyState() {
                     .scale(bgPulse)
             )
 
-            // Ebene 2: Mittlerer Ring (dreht sich linksherum)
             Icon(
                 painter = painterResource(id = R.drawable.ic_jarvis_middle),
                 contentDescription = null,
@@ -864,7 +719,6 @@ fun ChatEmptyState() {
                     .rotate(rotationMiddle)
             )
 
-            // Ebene 3: Äußerer Ring (dreht sich rechtsherum)
             Icon(
                 painter = painterResource(id = R.drawable.ic_jarvis_outer),
                 contentDescription = "J.A.R.V.I.S. Interface",
@@ -876,7 +730,7 @@ fun ChatEmptyState() {
             )
         }
 
-        Spacer(modifier = Modifier.height(32.dp)) // Etwas mehr Abstand zum Text, da das Icon jetzt größer ist
+        Spacer(modifier = Modifier.height(32.dp))
 
         Text(
             text = "JARVIS",
@@ -901,7 +755,7 @@ fun ThinkingAnimation(
     label: String = "JARVIS wird geladen..."
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "thinking")
-    
+
     val alpha by infiniteTransition.animateFloat(
         initialValue = 0.4f,
         targetValue = 1f,
@@ -944,4 +798,3 @@ fun ThinkingAnimation(
         )
     }
 }
-

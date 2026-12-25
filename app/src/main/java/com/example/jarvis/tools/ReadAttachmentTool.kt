@@ -24,6 +24,12 @@ class ReadAttachmentTool : Tool {
         )
     )
 
+    /** Tool-eigene Prompt-Regeln — vom ToolPromptBuilder generisch eingesammelt. */
+    override val promptRules: String = """
+        ANHÄNGE LESEN (<fetch:attachment>):
+        - Wenn sich der Nutzer auf einen früheren Datei-/Bild-Anhang bezieht und du dessen Inhalt brauchst, rufe <fetch:attachment> mit dem (Teil-)Namen der Datei auf.
+    """.trimIndent()
+
     override suspend fun execute(args: JSONObject, context: ToolContext): String {
         val query = ToolArgs.extractValue(args)?.trim().orEmpty()
         val sessionId = context.sessionId

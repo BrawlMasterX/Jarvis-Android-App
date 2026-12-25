@@ -23,5 +23,12 @@ interface Tool {
     val description: String
     val parameters: Map<String, Any>
 
+    /**
+     * Optionale, tool-eigene Anleitung für den System-Prompt.
+     * Der [ToolPromptBuilder] sammelt diese Rules generisch aus der Registry ein —
+     * new Tool = Rules hier pflegen, der Builder bleibt tool-agnostisch.
+     */
+    val promptRules: String get() = ""
+
     suspend fun execute(args: JSONObject, context: ToolContext): String
 }

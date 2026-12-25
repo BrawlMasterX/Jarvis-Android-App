@@ -80,11 +80,18 @@ object ToolRegistry {
                 }
             }
 
-            // Bekannte Tool-Klassen im Package explizit hinzufügen (Fallback für getrennte Test/Main Classpaths)
+            // EXPLIZITE TOOL-LISTE = PRIMÄRE, VERLÄSSICHE QUELLE DER REGISTRIERUNG.
+            // Auf dem Gerät liegt die App als einzelne DEX-Datei im APK — das
+            // Verzeichnis-Scanning darüber findet auf dem Device grundsätzlich nichts.
+            // => JEDES neue Tool MUSS hier eingetragen werden, sonst registriert es
+            //    auf dem Gerät nicht! (Reflection-Discovery ist nur Best-Effort für
+            //    Exploded-Classpaths wie Unit-Tests/IDE.)
             classNames.add("com.example.jarvis.tools.WebSearchTool")
             classNames.add("com.example.jarvis.tools.OpenUrlTool")
             classNames.add("com.example.jarvis.tools.ReadAttachmentTool")
             classNames.add("com.example.jarvis.tools.GetTimeTool")
+            classNames.add("com.example.jarvis.tools.MathSolveTool")
+            classNames.add("com.example.jarvis.tools.UnitConvertTool")
 
 
             for (className in classNames) {
@@ -113,6 +120,8 @@ object ToolRegistry {
             registerToolSafely { OpenUrlTool() }
             registerToolSafely { ReadAttachmentTool() }
             registerToolSafely { GetTimeTool() }
+            registerToolSafely { MathSolveTool() }
+            registerToolSafely { UnitConvertTool() }
         }
     }
 

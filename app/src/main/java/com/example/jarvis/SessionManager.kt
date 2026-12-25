@@ -1,12 +1,14 @@
 package com.example.jarvis
 
 import android.content.Context
-
 import android.util.Log
 import com.example.jarvis.domain.toolcall.ToolCallRecord
 import com.example.jarvis.domain.toolcall.toJsonArray
 import com.example.jarvis.domain.toolcall.toolCallRecordFromJson
 import com.example.jarvis.model.Attachment
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -14,31 +16,32 @@ import java.util.UUID
 
 /**
  * Persistiert Chat-Sessions als JSON in den internen Speicher (chat_sessions.json).
- *
- * Schreibstrategie: Write-Through — jede Änderung (Nachricht, Titel, Pin, Ordner)
- * wird sofort auf den Disk geschrieben, damit nichts bei einem Absturz verloren geht.
- * Alle öffentlichen Methoden sind @Synchronized, da Streaming- und UI-Thread parallel
- * schreiben. Ein In-Memory-Cache vermeidet bei jedem Update einen kompletten Disk-Read.
  */
 class SessionManager(private val context: Context) {
 
     private val TAG = "SessionManager"
     private val SESSIONS_FILE_NAME = "chat_sessions.json"
 
-    // --- Write-Through: Jede Änderung wird sofort persistiert (kein Debounce) ---
-    // Alle öffentlichen Methoden sind @Synchronized, damit parallele Aufrufe
-    // (z. B. Streaming-Thread + UI-Thread) nicht gleichzeitig in pendingUpdates
-    // oder in die Datei schreiben.
     private val pendingUpdates = LinkedHashMap<String, ChatSession>()
 
-    // In-Memory-Cache: vermeidet bei jedem Write-Through-Update einen kompletten
-    // Disk-Read + JSON-Parse der gesamten Session-Datei.
     @Volatile
     private var cachedSessions: List<ChatSession>? = null
 
-    /**
-     * Loads all chat sessions from the internal storage.
-     */
+    private val _sessionsFlow = MutableStateFlow<List<ChatSession>>(emptyList())
+    val sessionsFlow: StateFlow<List<ChatSession>> = _sessionsFlow.asStateFlow()
+
+    init {
+        _sessionsFlow.value = getSessions()
+    }
+
+    @Synchronized
+    fun reload(): List<ChatSession> {
+        cachedSessions = null
+        val sessions = getSessions()
+        _sessionsFlow.value = sessions
+        return sessions
+    }
+
     @Synchronized
     fun getSessions(): List<ChatSession> {
         cachedSessions?.let { return it }
@@ -54,18 +57,17 @@ class SessionManager(private val context: Context) {
             for (i in 0 until jsonArray.length()) {
                 sessions.add(parseSession(jsonArray.getJSONObject(i)))
             }
-            // Sort: Pinned first (by lastUpdated), then unpinned (by lastUpdated)
-            sessions.sortedWith(compareByDescending<ChatSession> { it.isPinned }.thenByDescending { it.lastUpdated })
-                .also { cachedSessions = it }
+            // Sort: Favoriten first, then by lastUpdated descending
+            sessions.sortedWith(
+                compareByDescending<ChatSession> { it.folder == "Favoriten" }
+                    .thenByDescending { it.lastUpdated }
+            ).also { cachedSessions = it }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load sessions", e)
             emptyList()
         }
     }
 
-    /**
-     * Saves the entire list of sessions to internal storage (atomic write).
-     */
     @Synchronized
     private fun saveSessions(sessions: List<ChatSession>) {
         try {
@@ -80,8 +82,11 @@ class SessionManager(private val context: Context) {
                 if (file.exists()) file.delete()
                 tmpFile.renameTo(file)
             }
-            // Cache in derselben Sortierung wie getSessions() aktualisieren.
-            cachedSessions = sessions.sortedWith(compareByDescending<ChatSession> { it.isPinned }.thenByDescending { it.lastUpdated })
+            cachedSessions = sessions.sortedWith(
+                compareByDescending<ChatSession> { it.folder == "Favoriten" }
+                    .thenByDescending { it.lastUpdated }
+            )
+            _sessionsFlow.value = cachedSessions!!
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save sessions", e)
         }
@@ -105,19 +110,12 @@ class SessionManager(private val context: Context) {
         }
     }
 
-    /**
-     * Markiert eine Session als geändert und schreibt sie SOFORT (write-through) auf den Disk.
-     * Keine Verzögerung: jede Nachricht, jeder Titel, jeder Tool-Call überlebt einen Absturz.
-     */
     @Synchronized
     fun updateSession(updatedSession: ChatSession) {
         pendingUpdates[updatedSession.id] = updatedSession
         flushPendingUpdates()
     }
 
-    /**
-     * Schreibt alle ausstehenden updateSession()-Änderungen sofort auf den Disk.
-     */
     @Synchronized
     fun flushPendingUpdates() {
         if (pendingUpdates.isEmpty()) return
@@ -145,20 +143,6 @@ class SessionManager(private val context: Context) {
         if (session != null) {
             session.title = newTitle.trim().ifEmpty { "Neuer Chat" }
             session.isInitialSimulationTitle = isInitialSimulationTitle
-            // Wichtig: lastUpdated wird hier NICHT gesetzt — die Reihenfolge der
-            // Sessionliste ändert sich nur durch neue Nachrichten, nicht durch
-            // reine Titel-Änderungen.
-            saveSessions(sessions)
-        }
-    }
-
-    @Synchronized
-    fun togglePinSession(sessionId: String) {
-        flushPendingUpdates()
-        val sessions = getSessions().toMutableList()
-        val session = sessions.find { it.id == sessionId }
-        if (session != null) {
-            session.isPinned = !session.isPinned
             saveSessions(sessions)
         }
     }
@@ -178,14 +162,11 @@ class SessionManager(private val context: Context) {
         return getSessions().find { it.id == sessionId }
     }
 
-    // --- Serialization Helpers ---
-
     private fun serializeSession(session: ChatSession): JSONObject {
         val json = JSONObject()
         json.put("id", session.id)
         json.put("title", session.title)
         json.put("lastUpdated", session.lastUpdated)
-        json.put("isPinned", session.isPinned)
         json.put("folder", session.folder ?: JSONObject.NULL)
         json.put("isInitialSimulationTitle", session.isInitialSimulationTitle)
 
@@ -225,7 +206,13 @@ class SessionManager(private val context: Context) {
         val title = json.getString("title")
         val lastUpdated = json.getLong("lastUpdated")
         val isPinned = json.optBoolean("isPinned", false)
-        val folder = if (json.has("folder") && !json.isNull("folder")) json.getString("folder") else null
+        var folder = if (json.has("folder") && !json.isNull("folder")) json.getString("folder") else null
+
+        // Migrate old isPinned to Favoriten folder
+        if (isPinned && (folder == null || folder.isBlank())) {
+            folder = "Favoriten"
+        }
+
         val isInitialSimulationTitle = json.optBoolean("isInitialSimulationTitle", false)
 
         val messages = mutableListOf<ChatMessage>()
@@ -266,7 +253,7 @@ class SessionManager(private val context: Context) {
             )
         }
 
-        return ChatSession(id, title, messages, lastUpdated, isPinned, folder, isInitialSimulationTitle)
+        return ChatSession(id, title, messages, lastUpdated, folder, isInitialSimulationTitle)
     }
 
     private fun parseToolCalls(msgJson: JSONObject): List<ToolCallRecord> {

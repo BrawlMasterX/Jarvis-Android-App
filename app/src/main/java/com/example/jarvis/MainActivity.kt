@@ -8,7 +8,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
@@ -18,9 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -53,15 +50,6 @@ import com.example.jarvis.model.AttachmentSource
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
-/**
- * EinstiegActivity der App: Chat-UI (Compose) mit Session-Drawer, Nachrichtenliste,
- * Eingabeleiste und Modell-Auswahl. Verdrahtet [ChatViewModel] (Hilt) mit den
- * Wiederverwendungs-Composables aus com.example.jarvis.ui.components.
- *
- * Zuständig außerdem für:
- *  - Laufzeit-Permissions (Benachrichtigungen ab Android 13, Lokales Netzwerk ab Android 16)
- *  - Intent-Weiterleitung einer Session-ID ([EXTRA_SESSION_ID], z. B. aus der Benachrichtigung)
- */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
@@ -71,14 +59,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private val chatViewModel: ChatViewModel by viewModels()
+    private val sessionViewModel: SessionViewModel by viewModels()
+
+    override fun onResume() {
+        super.onResume()
+        sessionViewModel.refreshSessionList()
+    }
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        // Permission result handled
-    }
+    ) { _ -> }
 
-    // --- Anhang-Picker (Foto/Datei/Kamera) ---
     private val pickPhotosLauncher = registerForActivityResult(
         ActivityResultContracts.GetMultipleContents()
     ) { uris ->
@@ -136,13 +127,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Android 16/17 "Local Network Protection": Apps mit targetSdk >= 37 dürfen ohne
-     * ACCESS_LOCAL_NETWORK-Permission keine TCP-Verbindungen zu lokalen IP-Adressen
-     * (z.B. http://192.168.178.100:11434) aufbauen – die Verbindungen laufen in ein
-     * Timeout. Die Permission gehört zur Gruppe "Nearby devices" und muss zur
-     * Laufzeit angefragt werden.
-     */
     private fun checkLocalNetworkPermission() {
         if (Build.VERSION.SDK_INT >= 36) {
             val permission = "android.permission.ACCESS_LOCAL_NETWORK"
@@ -160,7 +144,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// 1. Echte Funktion für die App (greift auf Hilt-ViewModels zu)
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MainScreen(
@@ -189,7 +172,6 @@ fun MainScreen(
 
     val pendingAttachments by chatViewModel.pendingAttachments.collectAsState()
 
-    // Ruft die reine UI-Funktion mit echten Daten auf
     MainContent(
         uiState = uiState,
         sessions = sessions,
@@ -209,15 +191,11 @@ fun MainScreen(
         onLoadSession = { session -> chatViewModel.loadSession(session) },
         onRenameSession = { id, title ->
             sessionViewModel.renameSession(id, title)
-            // UI-Bugfix: Wenn die umbenannte Session die AKTIVE ist, muss auch der
-            // ChatViewModel-State aktualisiert werden, damit der Titel in der
-            // TopBar sofort sichtbar ist (sonst bleibt der alte Name stehen).
             if (uiState.activeSession?.id == id) {
                 chatViewModel.renameActiveSessionTitle(title)
             }
         },
         onRenameActiveSessionTitle = { title -> chatViewModel.renameActiveSessionTitle(title) },
-        onTogglePin = { id -> sessionViewModel.togglePin(id) },
         onMoveFolder = { id, folder -> sessionViewModel.moveToFolder(id, folder) },
         onDeleteSession = { id ->
             chatViewModel.deleteSession(id) { sessionViewModel.refreshSessionList() }
@@ -253,7 +231,6 @@ fun MainScreen(
     )
 }
 
-// 2. Reine UI-Funktion (Reagiert nur auf Parameter, kennt KEINE ViewModels)
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MainContent(
@@ -271,7 +248,6 @@ fun MainContent(
     onLoadSession: (ChatSession) -> Unit,
     onRenameSession: (String, String) -> Unit,
     onRenameActiveSessionTitle: (String) -> Unit = {},
-    onTogglePin: (String) -> Unit,
     onMoveFolder: (String, String) -> Unit,
     onDeleteSession: (String) -> Unit,
     onDeleteMessage: (ChatMessage) -> Unit = {},
@@ -297,17 +273,21 @@ fun MainContent(
     val listState = rememberLazyListState()
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
-    // Dialog & UI states for Session management and Message editing
     var sessionToRename by remember { mutableStateOf<ChatSession?>(null) }
     var sessionToMoveFolder by remember { mutableStateOf<ChatSession?>(null) }
     var messageToEdit by remember { mutableStateOf<ChatMessage?>(null) }
     var newTitleInput by remember { mutableStateOf("") }
     var newFolderInput by remember { mutableStateOf("") }
-    var expandedFolders by remember { mutableStateOf(setOf<String>()) }
+
+    var expandedFolders by remember {
+        mutableStateOf(
+            sessions.mapNotNull { it.folder }.distinct().filter { FolderSettings.isAlwaysExpanded(context, it) }.toSet()
+        )
+    }
+    var folderForSettings by remember { mutableStateOf<String?>(null) }
     var isGeneratingRenameTitle by remember { mutableStateOf(false) }
     var renameTitleError by remember { mutableStateOf<String?>(null) }
 
-    // Auto-expand folder if active session is in it
     LaunchedEffect(uiState.activeSession?.id) {
         val activeFolder = uiState.activeSession?.folder
         if (activeFolder != null) {
@@ -315,7 +295,6 @@ fun MainContent(
         }
     }
 
-    // --- AUTO-SCROLL LOGIC FOR STREAMING ---
     var autoScrollEnabled by remember { mutableStateOf(true) }
     var isProgrammaticScroll by remember { mutableStateOf(false) }
 
@@ -325,16 +304,13 @@ fun MainContent(
         }
     }
 
-    // Disable auto-scroll when user manually scrolls up
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress && !isProgrammaticScroll && listState.canScrollForward) {
             autoScrollEnabled = false
         }
     }
 
-    // Auto-scroll during token streaming (word-by-word yield) when autoScrollEnabled is true
-    val lastMessage = uiState.chatHistory.lastOrNull()
-    val lastText = lastMessage?.text
+    val lastText = uiState.chatHistory.lastOrNull()?.text
 
     LaunchedEffect(lastText, uiState.isLoading) {
         if (autoScrollEnabled && (uiState.chatHistory.isNotEmpty() || uiState.isLoading)) {
@@ -345,7 +321,6 @@ fun MainContent(
         }
     }
 
-    // Smooth scroll when active session changes, new message is sent, or keyboard pops up
     LaunchedEffect(uiState.activeSession?.id, uiState.chatHistory.size, isImeVisible) {
         if (uiState.chatHistory.isNotEmpty() || uiState.isLoading) {
             autoScrollEnabled = true
@@ -356,7 +331,6 @@ fun MainContent(
         }
     }
 
-    // --- DIALOGS ---
     if (sessionToRename != null) {
         SessionRenameDialog(
             newTitle = newTitleInput,
@@ -381,10 +355,6 @@ fun MainContent(
                             { result ->
                                 result.onSuccess { generated ->
                                     newTitleInput = generated
-                                    // Live-Update: Eintrag sofort persistieren, damit Drawer und
-                                    // TopBar sich aktualisieren ohne "Speichern" zu klicken.
-                                    // Die Reihenfolge der Sessionliste bleibt unverändert
-                                    // (updateSessionTitle setzt lastUpdated nicht).
                                     sessionToRename?.let { session ->
                                         onRenameSession(session.id, generated)
                                         if (uiState.activeSession?.id == session.id) {
@@ -430,7 +400,53 @@ fun MainContent(
         )
     }
 
-    // Professional Model Selection Sheet
+    if (folderForSettings != null) {
+        val targetFolder = folderForSettings!!
+        var isAlwaysOpen by remember(targetFolder) {
+            mutableStateOf(FolderSettings.isAlwaysExpanded(context, targetFolder))
+        }
+        AlertDialog(
+            onDismissRequest = { folderForSettings = null },
+            title = { Text("Ordner-Einstellung: $targetFolder") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Soll dieser Ordner beim Öffnen der App standardmäßig immer geöffnet sein?")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { isAlwaysOpen = !isAlwaysOpen }
+                    ) {
+                        Checkbox(
+                            checked = isAlwaysOpen,
+                            onCheckedChange = { isAlwaysOpen = it }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Beim App-Start immer geöffnet")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    FolderSettings.setAlwaysExpanded(context, targetFolder, isAlwaysOpen)
+                    if (isAlwaysOpen) {
+                        expandedFolders = expandedFolders + targetFolder
+                    } else {
+                        expandedFolders = expandedFolders - targetFolder
+                    }
+                    folderForSettings = null
+                }) {
+                    Text("Speichern")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { folderForSettings = null }) {
+                    Text("Abbrechen")
+                }
+            }
+        )
+    }
+
     if (uiState.showModelSelectionSheet) {
         ModelSelectionSheet(
             availableModels = availableModels,
@@ -442,7 +458,6 @@ fun MainContent(
         )
     }
 
-    // Sidebar
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -459,14 +474,14 @@ fun MainContent(
                     newTitleInput = session.title
                     sessionToRename = session
                 },
-                onTogglePin = onTogglePin,
                 onMoveFolderRequest = { session ->
                     newFolderInput = session.folder ?: ""
                     sessionToMoveFolder = session
                 },
                 onDeleteSession = onDeleteSession,
                 expandedFolders = expandedFolders,
-                onExpandedFoldersChange = { expandedFolders = it }
+                onExpandedFoldersChange = { expandedFolders = it },
+                onFolderLongClick = { folderName -> folderForSettings = folderName }
             )
         }
     ) {
@@ -496,8 +511,6 @@ fun MainContent(
                     .background(MaterialTheme.colorScheme.background)
                     .imePadding()
             ) {
-                // Vorschlagsbubble zur KI-Titelgenerierung — sichtbar nur, solange der Titel
-                // noch der Roh-Titel aus der ersten Simulations-Modus-Nachricht ist.
                 val activeSession = uiState.activeSession
                 if (activeSession != null && activeSession.isInitialSimulationTitle && onGenerateTitleForActiveSession != null) {
                     InitialTitleSuggestionBubble(
@@ -514,7 +527,6 @@ fun MainContent(
                     )
                 }
 
-                // Chat message list container
                 ChatMessageList(
                     modifier = Modifier.weight(1f),
                     chatHistory = uiState.chatHistory,
@@ -537,7 +549,6 @@ fun MainContent(
                     onRegenerateMessage = onRegenerateMessage
                 )
 
-                // Input Bar
                 MessageInputBar(
                     textInput = textInput,
                     onTextInputChange = { textInput = it },
@@ -586,7 +597,7 @@ fun MainScreenPreview() {
                 isLoading = false
             ),
             sessions = listOf(
-                ChatSession(id = "1", initialTitle = "Wichtiger Chat", isPinned = true),
+                ChatSession(id = "1", initialTitle = "Wichtiger Chat", folder = "Favoriten"),
                 ChatSession(id = "2", initialTitle = "Projekt Jarvis", folder = "Arbeit")
             ),
             currentModel = ModelInfo.Simulation,
@@ -598,7 +609,6 @@ fun MainScreenPreview() {
             onCreateNewChat = {},
             onLoadSession = {},
             onRenameSession = { _, _ -> },
-            onTogglePin = {},
             onMoveFolder = { _, _ -> },
             onDeleteSession = {},
             onSwitchToSimulation = {},
@@ -617,7 +627,6 @@ fun DrawerSessionItem(
     isSelected: Boolean,
     onClick: () -> Unit,
     onRename: () -> Unit,
-    onTogglePin: () -> Unit,
     onMoveFolder: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -648,10 +657,10 @@ fun DrawerSessionItem(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (session.isPinned) {
+                if (session.folder == "Favoriten") {
                     Icon(
                         imageVector = Icons.Default.Star,
-                        contentDescription = "Angepinnt",
+                        contentDescription = "Favorit",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(14.dp)
                     )
@@ -678,14 +687,6 @@ fun DrawerSessionItem(
                         onRename()
                     },
                     leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                )
-                DropdownMenuItem(
-                    text = { Text(if (session.isPinned) "Loslösen" else "Anpinnen") },
-                    onClick = {
-                        menuExpanded = false
-                        onTogglePin()
-                    },
-                    leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(18.dp)) }
                 )
                 DropdownMenuItem(
                     text = { Text("In Ordner verschieben") },

@@ -31,6 +31,14 @@ class WebSearchTool : Tool {
         )
     )
 
+    /** Tool-eigene Prompt-Regeln — vom ToolPromptBuilder generisch eingesammelt. */
+    override val promptRules: String = """
+        INTERNET-SUCHE (<web:search>):
+        - Wenn du aktuelle Informationen, Nachrichten oder Fakten aus dem Netz brauchst, rufe <web:search> auf.
+        - Beispiel: Nutzer fragt "Wie wird das Wetter morgen in Berlin?"
+          Deine Antwort: <web:search>{"text":"Wetter morgen Berlin"}</web:search>
+    """.trimIndent()
+
     private data class SearchResultItem(
         val title: String,
         val url: String

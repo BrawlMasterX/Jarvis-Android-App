@@ -75,7 +75,7 @@ import androidx.compose.ui.graphics.Brush
  * Spalten-Layout mit "JARVIS Chats"-Titel, Neuer-Chat-Button, LazyColumn mit
  * pinned/folders/unassigned Sections und Einstellungen-ListItem.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatDrawerContent(
     sessions: List<ChatSession>,
@@ -87,11 +87,11 @@ fun ChatDrawerContent(
     onNewChat: () -> Unit,
     onLoadSession: (ChatSession) -> Unit,
     onRenameRequest: (ChatSession) -> Unit,
-    onTogglePin: (String) -> Unit,
     onMoveFolderRequest: (ChatSession) -> Unit,
     onDeleteSession: (String) -> Unit,
     expandedFolders: Set<String>,
-    onExpandedFoldersChange: (Set<String>) -> Unit
+    onExpandedFoldersChange: (Set<String>) -> Unit,
+    onFolderLongClick: (String) -> Unit
 ) {
     ModalDrawerSheet(
         modifier = Modifier
@@ -135,50 +135,19 @@ fun ChatDrawerContent(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val pinnedSessions = sessions.filter { it.isPinned }
-                val otherSessions = sessions.filter { !it.isPinned }
-                val folders = sessions.mapNotNull { it.folder }.distinct().sorted()
-
-                // 1. Pinned Section
-                if (pinnedSessions.isNotEmpty()) {
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp)) {
-                            Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                "Angepinnt",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                    items(pinnedSessions, key = { it.id }) { session ->
-                        DrawerSessionItem(
-                            session = session,
-                            isSelected = session.id == activeSessionId,
-                            onClick = {
-                                keyboardController?.hide()
-                                onLoadSession(session)
-                                scope.launch { drawerState.close() }
-                            },
-                            onRename = {
-                                onRenameRequest(session)
-                            },
-                            onTogglePin = { onTogglePin(session.id) },
-                            onMoveFolder = {
-                                onMoveFolderRequest(session)
-                            },
-                            onDelete = { onDeleteSession(session.id) }
-                        )
-                    }
+                val rawFolders = sessions.mapNotNull { it.folder }.distinct()
+                val folders = mutableListOf<String>()
+                if (rawFolders.contains("Favoriten")) {
+                    folders.add("Favoriten")
                 }
+                rawFolders.filter { it != "Favoriten" }.sorted().forEach { folders.add(it) }
 
-                // 2. Folders Section (Collapsible with Arrow)
+                // Folders Section (Collapsible with Arrow, Long-click for settings)
                 folders.forEach { folderName ->
-                    val folderSessions = otherSessions.filter { it.folder == folderName }
+                    val folderSessions = sessions.filter { it.folder == folderName }
                     if (folderSessions.isNotEmpty()) {
                         val isExpanded = expandedFolders.contains(folderName)
+                        val isFavoriten = folderName == "Favoriten"
                         item {
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(
@@ -186,13 +155,18 @@ fun ChatDrawerContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        onExpandedFoldersChange(if (isExpanded) {
-                                            expandedFolders - folderName
-                                        } else {
-                                            expandedFolders + folderName
-                                        })
-                                    }
+                                    .combinedClickable(
+                                        onClick = {
+                                            onExpandedFoldersChange(if (isExpanded) {
+                                                expandedFolders - folderName
+                                            } else {
+                                                expandedFolders + folderName
+                                            })
+                                        },
+                                        onLongClick = {
+                                            onFolderLongClick(folderName)
+                                        }
+                                    )
                                     .padding(horizontal = 4.dp, vertical = 6.dp)
                             ) {
                                 Icon(
@@ -202,6 +176,15 @@ fun ChatDrawerContent(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
+                                if (isFavoriten) {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
                                 Text(
                                     text = folderName,
                                     style = MaterialTheme.typography.labelMedium,
@@ -223,7 +206,6 @@ fun ChatDrawerContent(
                                     onRename = {
                                         onRenameRequest(session)
                                     },
-                                    onTogglePin = { onTogglePin(session.id) },
                                     onMoveFolder = {
                                         onMoveFolderRequest(session)
                                     },
@@ -234,11 +216,11 @@ fun ChatDrawerContent(
                     }
                 }
 
-                // 3. Unassigned Section
-                val unassignedSessions = otherSessions.filter { it.folder == null }
+                // Unassigned Section
+                val unassignedSessions = sessions.filter { it.folder == null }
                 if (unassignedSessions.isNotEmpty()) {
                     item {
-                        if (pinnedSessions.isNotEmpty() || folders.isNotEmpty()) {
+                        if (folders.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 "Chats",
@@ -260,7 +242,6 @@ fun ChatDrawerContent(
                             onRename = {
                                 onRenameRequest(session)
                             },
-                            onTogglePin = { onTogglePin(session.id) },
                             onMoveFolder = {
                                 onMoveFolderRequest(session)
                             },
@@ -1361,23 +1342,56 @@ fun SessionMoveFolderDialog(
         onDismissRequest = { onDismiss() },
         title = { Text("In Ordner verschieben") },
         text = {
-            Column {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(
                     value = newFolder,
                     onValueChange = { onNewFolderChange(it) },
                     singleLine = true,
-                    label = { Text("Ordnername (leer für kein Ordner)") }
+                    label = { Text("Ordnername (leer für kein Ordner)") },
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                val existingFolders = getFolders()
-                if (existingFolders.isNotEmpty()) {
+                
+                Spacer(modifier = Modifier.height(4.dp))
+
+                // Quick action: Kein Ordner (aus Ordner kicken)
+                OutlinedButton(
+                    onClick = {
+                        onNewFolderChange("")
+                        onMove("")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text("🚫 Kein Ordner (Aus Ordner entfernen)", fontWeight = FontWeight.Bold)
+                }
+                
+                Spacer(modifier = Modifier.height(4.dp))
+
+                val rawFolders = getFolders()
+                val folders = mutableListOf<String>()
+                if (!rawFolders.contains("Favoriten")) {
+                    folders.add("Favoriten")
+                }
+                folders.addAll(rawFolders.filter { it != "Favoriten" }.sorted())
+
+                if (folders.isNotEmpty()) {
                     Text("Vorhandene Ordner:", style = MaterialTheme.typography.labelMedium)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    existingFolders.forEach { folder ->
-                        TextButton(onClick = {
-                            onNewFolderChange(folder)
-                        }) {
-                            Text("📁 $folder")
+                    Spacer(modifier = Modifier.height(2.dp))
+                    folders.forEach { folder ->
+                        TextButton(
+                            onClick = {
+                                onNewFolderChange(folder)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            val icon = if (folder == "Favoriten") "⭐" else "📁"
+                            Text("$icon $folder", modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }

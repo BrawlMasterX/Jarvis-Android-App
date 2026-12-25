@@ -14,19 +14,19 @@ class SessionViewModel @Inject constructor(
     private val modelManager: ModelManager
 ) : ViewModel() {
 
-    private val _sessions = MutableStateFlow<List<ChatSession>>(emptyList())
-    val sessions: StateFlow<List<ChatSession>> = _sessions.asStateFlow()
+    val sessions: StateFlow<List<ChatSession>> = sessionManager.sessionsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = sessionManager.getSessions()
+        )
 
     init {
         refreshSessionList()
     }
 
     fun refreshSessionList() {
-        // WICHTIG: .toList() erzwingt eine NEW List-Instanz. getSessions() liefert
-        // sonst immer dieselbe gecachte Liste — StateFlow dedupliziert die gleiche
-        // Reference und die Drawer-UI (History links) wurde nie aktualisiert
-        // (z. B. nach dem Umbenennen eines Chats).
-        _sessions.value = sessionManager.getSessions().toList()
+        sessionManager.reload()
     }
 
     fun deleteSession(sessionId: String) {
@@ -50,11 +50,6 @@ class SessionViewModel @Inject constructor(
             onLoadingChange(false)
             onResult(result)
         }
-    }
-
-    fun togglePin(sessionId: String) {
-        sessionManager.togglePinSession(sessionId)
-        refreshSessionList()
     }
 
     fun moveToFolder(sessionId: String, folderName: String?) {

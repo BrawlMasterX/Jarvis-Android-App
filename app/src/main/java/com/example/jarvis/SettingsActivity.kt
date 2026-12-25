@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,6 +39,9 @@ class SettingsActivity : ComponentActivity() {
                     },
                     onTitleSettingsClick = {
                         startActivity(Intent(this, TitleSettingsActivity::class.java))
+                    },
+                    onCleanupClick = {
+                        startActivity(Intent(this, ChatCleanupActivity::class.java))
                     }
                 )
             }
@@ -50,7 +54,8 @@ class SettingsActivity : ComponentActivity() {
 fun SettingsScreen(
     onBack: () -> Unit = {},
     onModelsClick: () -> Unit = {},
-    onTitleSettingsClick: () -> Unit = {}
+    onTitleSettingsClick: () -> Unit = {},
+    onCleanupClick: () -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val isInPreview = androidx.compose.ui.platform.LocalInspectionMode.current
@@ -71,7 +76,7 @@ fun SettingsScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
                     }
                 },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     titleContentColor = MaterialTheme.colorScheme.primary
                 )
@@ -156,6 +161,43 @@ fun SettingsScreen(
                             )
                             Text(
                                 "Modus für KI-Titelgenerierung verwalten",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            item {
+                ElevatedCard(
+                    onClick = onCleanupClick,
+                    shape = RoundedCornerShape(24.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Chat-Speicher & Bereinigung",
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                            )
+                            Text(
+                                "Alte Chats bereinigen, Speicher verwalten",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
