@@ -13,6 +13,8 @@ import com.example.jarvis.ModelManager
 import com.example.jarvis.NotificationHelper
 import com.example.jarvis.SessionManager
 import com.example.jarvis.data.AttachmentStore
+import com.example.jarvis.data.PdfProcessor
+import com.example.jarvis.util.OcrHelper
 import com.example.jarvis.domain.toolcall.ToolCallRecord
 import com.example.jarvis.domain.toolcall.ToolCallStatus
 import com.example.jarvis.model.Attachment
@@ -26,9 +28,11 @@ import com.example.jarvis.tools.ToolPromptBuilder
 import com.example.jarvis.tools.ToolRegistry
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -51,7 +55,12 @@ class SendMessageUseCase @Inject constructor(
     private val MAX_TOOL_ITERATIONS = 5
     /** Drossel für Disk-Writes während des Streamings (Write-Through, aber nicht pro Token). */
     private val PERSIST_THROTTLE_MS = 300L
-    private val DEFAULT_TITLES = setOf("Neuer Chat", "Chat")
+
+    /** Zeichen-Limit pro Datei-Extrakt im Prompt-Kontext (schützt kleine Kontextfenster). */
+    private val MAX_CHARS_PER_FILE = 3_000
+
+    /** Gesamt-Budget für alle Datei-Extrakte einer Nutzernachricht. */
+    private val MAX_TOTAL_INLINE_FILE_CHARS = 12_000
 
     /**
      * Schließt die Schließ-Tags nur echter TOOLS ab (nicht der State-Tags!).
@@ -105,12 +114,16 @@ class SendMessageUseCase @Inject constructor(
             isLoading = true
         ))
 
-        val isFirstMessage = currentSession.title in DEFAULT_TITLES &&
-                safeGetMessages().count { it.isUser } == 1
+        val isFirstMessage = safeGetMessages().count { it.isUser } == 1
+        val isSimulation = modelManager.currentModel.value.isSimulation
 
-        // Titel-Stufe 1: sofort deterministischer Fallback-Titel bei der allerersten Nachricht
+        // Der initiale Titel eines Chats wird bei der allerersten Nachricht immer aus der
+        // ersten Nutzernachricht übernommen (sonst bliebe "Neuer Chat" für immer stehen).
+        // Im Simulationsmodus wird das Flag isInitialSimulationTitle gesetzt, damit die
+        // Vorschlagsbubble zur KI-Titelgenerierung angezeigt wird.
         if (isFirstMessage) {
-            currentSession.title = generateFallbackTitle(text)
+            currentSession.title = generateSimulationInitialTitle(text)
+            currentSession.isInitialSimulationTitle = isSimulation
             sessionManager.updateSession(currentSession)
             onSessionUpdated()
         }
@@ -156,30 +169,23 @@ class SendMessageUseCase @Inject constructor(
         // 3. Working Context für das LLM aufbauen (System-Prompt + bereinigte History)
         val basePersona = "Du bist Jarvis, ein intelligenter KI-Assistent. Antworte immer präzise, freundlich und auf Deutsch."
         val toolInstructions = ToolPromptBuilder.buildInstructions(
-            includeTitleInstruction = isFirstMessage,
             // State-Tag-Anleitung (z. B. <think:active>) nur für Thinking-fähige Modelle,
             // sonst gilt immer /no_think bzw. think=false.
             enableThinking = ThinkModeState.modelSupportsThinking
         )
-        val fullSystemPrompt = "$basePersona$toolInstructions"
+        val urlRegex = Regex("""https?://[^\s)\]}",']+|www\.[^\s)\]}",']+""")
+        val userUrlMatch = urlRegex.find(text)?.value
+        val initialUrlReinforcement = if (userUrlMatch != null) {
+            val cleanUrl = if (userUrlMatch.startsWith("www.", ignoreCase = true)) "https://$userUrlMatch" else userUrlMatch
+            "\n\nWICHTIGE DIREKTIVE: Der Nutzer hat eine konkrete URL angegeben ('$cleanUrl'). Gib KEINEN freien Antwort-Text und KEINE Erklärung aus. Du MUSST JETZT SOFORT das Werkzeug <open:url>{\"text\":\"$cleanUrl\"}</open:url> aufrufen, um den Seiteninhalt zu laden!"
+        } else ""
+
+        val fullSystemPrompt = "$basePersona$toolInstructions$initialUrlReinforcement"
         val workingContext = buildWorkingContext(currentSession, fullSystemPrompt)
 
         val toolContext = ToolContext(
             sessionId = currentSession.id,
             modelName = activeModelName,
-            onTitleUpdated = { newTitle ->
-                val cleanTitle = sanitizeTitle(newTitle)
-                if (cleanTitle.isNotBlank()) {
-                    currentSession.title = cleanTitle
-                    currentSession.lastUpdated = System.currentTimeMillis()
-                    sessionManager.updateSession(currentSession)
-                    onSessionUpdated()
-                    onUiStateUpdate(initialUiState.copy(
-                        activeSession = currentSession.copy(),
-                        chatHistory = safeGetMessages()
-                    ))
-                }
-            },
             appContext = context
         )
 
@@ -207,10 +213,16 @@ class SendMessageUseCase @Inject constructor(
                     !workingContext[0].isUser && workingContext[0].senderName == "System"
                 ) {
                     val freshInstructions = ToolPromptBuilder.buildInstructions(
-                        includeTitleInstruction = isFirstMessage,
                         enableThinking = ThinkModeState.modelSupportsThinking
                     )
-                    val freshSystemPrompt = "$basePersona$freshInstructions"
+                    val urlRegex = Regex("""https?://[^\s)\]}",']+|www\.[^\s)\]}",']+""")
+                    val userUrlMatch = if (toolRecords.isEmpty()) urlRegex.find(text)?.value else null
+                    val urlReinforcement = if (userUrlMatch != null) {
+                        val cleanUrl = if (userUrlMatch.startsWith("www.", ignoreCase = true)) "https://$userUrlMatch" else userUrlMatch
+                        "\n\nWICHTIGE DIREKTIVE: Der Nutzer hat eine konkrete URL angegeben ('$cleanUrl'). Gib KEINEN freien Antwort-Text und KEINE Erklärung aus. Du MUSST JETZT SOFORT das Werkzeug <open:url>{\"text\":\"$cleanUrl\"}</open:url> aufrufen, um den Seiteninhalt zu laden!"
+                    } else ""
+
+                    val freshSystemPrompt = "$basePersona$freshInstructions$urlReinforcement"
                     if (freshSystemPrompt.isNotBlank()) {
                         workingContext[0] = ChatMessage(
                             text = freshSystemPrompt.trim(),
@@ -298,7 +310,7 @@ class SendMessageUseCase @Inject constructor(
                     }
 
                     onUiStateUpdate(initialUiState.copy(
-                        activeSession = currentSession.copy(),
+                        activeSession = currentSession,
                         chatHistory = safeGetMessages(),
                         isLoading = true
                     ))
@@ -364,14 +376,12 @@ class SendMessageUseCase @Inject constructor(
                 sessionManager.updateSession(currentSession)
                 onSessionUpdated()
                 onUiStateUpdate(initialUiState.copy(
-                    activeSession = currentSession.copy(),
+                    activeSession = currentSession,
                     chatHistory = safeGetMessages(),
                     isLoading = true
                 ))
 
-                // Daten-Calls sowie TITEL-FEHLER werden mitgenommen: Fehler-Feedback
-                // soll die KI erreichen, damit sie ihren Fehler korrigiert.
-                val dataCalls = newRecords.filter { it.tag != "set:title" || it.status != ToolCallStatus.SUCCESS }
+                val dataCalls = newRecords
                 keepLooping = dataCalls.isNotEmpty() && iteration < MAX_TOOL_ITERATIONS
 
                 if (keepLooping) {
@@ -398,7 +408,7 @@ class SendMessageUseCase @Inject constructor(
             onSessionUpdated()
 
             onUiStateUpdate(initialUiState.copy(
-                activeSession = currentSession.copy(),
+                activeSession = currentSession,
                 chatHistory = safeGetMessages(),
                 isLoading = false
             ))
@@ -483,14 +493,17 @@ class SendMessageUseCase @Inject constructor(
      *     gekürzter Textextrakt inline gestellt; der volle Inhalt liegt am Disk
      *     und ist per <fetch:attachment> abrufbar.
      */
-    private fun buildWorkingContext(session: ChatSession, toolInstructions: String): MutableList<ChatMessage> {
+    private suspend fun buildWorkingContext(session: ChatSession, toolInstructions: String): MutableList<ChatMessage> {
         val allMessages = synchronized(session.messages) { session.messages.toList() }
         val ctx = mutableListOf<ChatMessage>()
 
         // Capability-Flags des aktiven Modells (aus den Modelleinstellungen).
+        // supportsVision ist bei AICore/Jetzt korrekt true: Gemini Nano akzeptiert ImageParts nativ.
         val currentModelInfo = modelManager.currentModel.value
-        val supportsVision = currentModelInfo.supportsVision || allMessages.lastOrNull()?.attachments?.any { it.type == AttachmentType.PHOTO } == true
+        val supportsVision = currentModelInfo.supportsVision
         val supportsFiles = currentModelInfo.supportsFileUploads
+        // Laufendes Zeichen-Budget für Datei-Extrakte (gegen überfüllte Kontextfenster).
+        var fileBudget = MAX_TOTAL_INLINE_FILE_CHARS
 
         val pastMessages = if (allMessages.size > 1) allMessages.dropLast(1) else emptyList()
         for (msg in pastMessages) {
@@ -505,18 +518,35 @@ class SendMessageUseCase @Inject constructor(
                     ctx.add(msg.copy(text = finalText))
                 }
             } else if (msg.isUser && msg.attachments.isNotEmpty()) {
-                // Alte Nachricht mit Anhängen: Dateiinhalte direkt inline einbetten, damit auch kleinere Modelle sie sofort lesen können.
-                val fileTexts = msg.attachments
-                    .filter { it.type == AttachmentType.FILE }
-                    .mapNotNull { att ->
-                        val text = att.extractedText ?: AttachmentStore.findAttachmentFile(context, att.fileName)?.readText()
-                        text?.takeIf { it.isNotBlank() }?.let {
-                            "[📄 Datei \"${att.originalName}\":]\n$it"
+                // Alte Nachricht mit Anhängen: nur GEKAPPE Extrakte inline (schont das Kontextfenster;
+                // volle Inhalte bleiben am Disk und sind per <fetch:attachment> abrufbar).
+                val fileTexts = mutableListOf<String>()
+                for (att in msg.attachments) {
+                    when {
+                        isPdfAttachment(att) -> {
+                            val pdfFile = AttachmentStore.findAttachmentFile(context, att.fileName)?.takeIf { it.exists() }
+                            if (pdfFile != null) {
+                                // Text-PDF: kompletter Textextrakt; Scan-PDF: OCR der ersten 10 Seiten
+                                val text = withContext(Dispatchers.IO) {
+                                    PdfProcessor.extractEmbeddedText(pdfFile)
+                                        .takeIf { PdfProcessor.hasUsableEmbeddedText(it) }
+                                        ?: PdfProcessor.extractTextFromPdf(pdfFile)
+                                }.trim()
+                                if (text.isNotBlank()) {
+                                    val capped = text.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
+                                    fileTexts.add("[📄 PDF \"${att.originalName}\":]\n$capped")
+                                    fileBudget -= capped.length
+                                }
+                            }
+                        }
+                        else -> cappedFileExtract(att, fileBudget)?.let { extract ->
+                            fileTexts.add("[📄 Datei \"${att.originalName}\":]\n$extract")
+                            fileBudget -= extract.length
                         }
                     }
-                    .joinToString("\n\n")
+                }
                 val placeholder = formatAttachmentPlaceholders(msg.attachments)
-                val parts = listOf(msg.text, fileTexts, placeholder).filter { it.isNotBlank() }
+                val parts = listOf(msg.text, fileTexts.joinToString("\n\n"), placeholder).filter { it.isNotBlank() }
                 val finalText = parts.joinToString("\n\n")
                 ctx.add(msg.copy(text = finalText, attachments = emptyList()))
             } else if (msg.text.isNotBlank()) {
@@ -525,39 +555,68 @@ class SendMessageUseCase @Inject constructor(
         }
         allMessages.lastOrNull()?.let { last ->
             if (last.isUser && last.attachments.isNotEmpty()) {
-                val runtimeImages = if (supportsVision) {
-                    last.attachments
-                        .filter { it.type == AttachmentType.PHOTO }
-                        .mapNotNull { att ->
-                            val file = AttachmentStore.findAttachmentFile(context, att.fileName)
-                            if (file != null && file.exists()) {
-                                android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
-                            } else null
-                        }
-                } else emptyList()
+                val runtimeImages = mutableListOf<String>()
+                val inlineTexts = mutableListOf<String>()
 
-                val fileTexts = last.attachments
-                    .filter { it.type == AttachmentType.FILE }
-                    .mapNotNull { att ->
-                        val text = att.extractedText ?: AttachmentStore.findAttachmentFile(context, att.fileName)?.readText()
-                        text?.takeIf { it.isNotBlank() }?.let {
-                            "[📄 Datei \"${att.originalName}\":]\n$it"
+                for (att in last.attachments) {
+                    when {
+                        // Foto + Vision-Modell → echtes Bild (AICore ImagePart / Ollama images)
+                        att.type == AttachmentType.PHOTO && supportsVision -> {
+                            AttachmentStore.findAttachmentFile(context, att.fileName)
+                                ?.takeIf { it.exists() }
+                                ?.let { file ->
+                                    runtimeImages.add(android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP))
+                                }
+                        }
+                        // Foto + Text-Modell ohne Vision → OCR-Text als echter Kontext (statt Blindflug-Platzhalter)
+                        att.type == AttachmentType.PHOTO -> {
+                            val file = AttachmentStore.findAttachmentFile(context, att.fileName)?.takeIf { it.exists() }
+                            val ocrText = if (file != null) OcrHelper.extractTextFromFile(file).trim() else ""
+                            if (ocrText.isNotBlank()) {
+                                val capped = ocrText.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
+                                inlineTexts.add("[📷 Foto \"${att.originalName}\" (OCR-Text):]\n$capped")
+                                fileBudget -= capped.length
+                            } else {
+                                inlineTexts.add("[📷 Angehängtes Foto \"${att.originalName}\": kein Text erkannt]")
+                            }
+                        }
+                        // PDF: Text-PDF → kompletter Textextrakt (Cap nimmt ggf. nur den Anfang);
+                        // Scan-PDF → erste 10 Seiten als Bilder (Vision) bzw. OCR (Text-Modell).
+                        isPdfAttachment(att) -> {
+                            val pdfFile = AttachmentStore.findAttachmentFile(context, att.fileName)?.takeIf { it.exists() }
+                            if (pdfFile != null) {
+                                val embedded = withContext(Dispatchers.IO) { PdfProcessor.extractEmbeddedText(pdfFile) }
+                                if (PdfProcessor.hasUsableEmbeddedText(embedded)) {
+                                    val capped = embedded.trim().take(minOf(MAX_CHARS_PER_FILE, fileBudget))
+                                    inlineTexts.add("[📄 PDF \"${att.originalName}\":]\n$capped")
+                                    fileBudget -= capped.length
+                                } else if (supportsVision) {
+                                    // Scan-PDF: echte Seiten als JPEG-Base64-Bilder (erste 10 Seiten)
+                                    val pages = withContext(Dispatchers.IO) { PdfProcessor.renderPagesAsImages(pdfFile) }
+                                    pages.forEach { page -> runtimeImages.add(bitmapToJpegBase64(page)) }
+                                } else {
+                                    // Scan-PDF + Text-Modell: OCR der ersten 10 Seiten
+                                    val text = withContext(Dispatchers.IO) { PdfProcessor.extractTextFromPdf(pdfFile) }.trim()
+                                    if (text.isNotBlank()) {
+                                        val capped = text.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
+                                        inlineTexts.add("[📄 PDF \"${att.originalName}\" (OCR):]\n$capped")
+                                        fileBudget -= capped.length
+                                    }
+                                }
+                            }
+                        }
+                        // Normale Datei → gekappter Textextrakt
+                        else -> cappedFileExtract(att, fileBudget)?.let { extract ->
+                            inlineTexts.add("[📄 Datei \"${att.originalName}\":]\n$extract")
+                            fileBudget -= extract.length
                         }
                     }
-                    .joinToString("\n\n")
+                }
 
-                val photoNotes = if (!supportsVision) {
-                    last.attachments
-                        .filter { it.type == AttachmentType.PHOTO }
-                        .joinToString(", ") { "📷 ${it.originalName}" }
-                        .takeIf { it.isNotBlank() }
-                        ?.let { "[📎 Angehängte Fotos (Text-Modell ohne Vision): $it]" }
-                } else null
-
+                val fileTexts = inlineTexts.joinToString("\n\n")
                 val parts = listOfNotNull(
                     last.text.takeIf { it.isNotBlank() },
-                    fileTexts.takeIf { it.isNotBlank() },
-                    photoNotes?.takeIf { it.isNotBlank() }
+                    fileTexts.takeIf { it.isNotBlank() }
                 )
                 val finalText = parts.joinToString("\n\n")
                 if (finalText.isNotBlank() || runtimeImages.isNotEmpty()) {
@@ -590,6 +649,31 @@ class SendMessageUseCase @Inject constructor(
             }
         }
         return "[📎 Anhänge: $parts — volle Inhalte bei Bedarf per <fetch:attachment> abrufbar]"
+    }
+
+    /** true, wenn der Anhang ein PDF ist (Mime-Typ oder Endung). */
+    private fun isPdfAttachment(att: Attachment): Boolean =
+        att.mimeType?.contains("pdf", ignoreCase = true) == true ||
+            att.originalName.endsWith(".pdf", ignoreCase = true)
+
+    /**
+     * Gekappter Text eines Datei-Anhangs für den Prompt. Nutzt ausschließlich
+     * [AttachmentStore.promptTextFor] — das schließt Binärformate ohne Extrakt
+     * automatisch aus (keine rohen Bytes im Kontext).
+     */
+    private fun cappedFileExtract(att: Attachment, remainingBudget: Int): String? {
+        if (remainingBudget <= 0) return null
+        return AttachmentStore.promptTextFor(context, att, minOf(MAX_CHARS_PER_FILE, remainingBudget))
+            ?.trim()
+            ?.ifBlank { null }
+    }
+
+    /** Encodiert ein Bitmap als JPEG-Base64 (NO_WRAP) — für PDF-Seitenbilder in runtimeImages. */
+    private fun bitmapToJpegBase64(bitmap: android.graphics.Bitmap): String {
+        val stream = java.io.ByteArrayOutputStream()
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, stream)
+        bitmap.recycle()
+        return android.util.Base64.encodeToString(stream.toByteArray(), android.util.Base64.NO_WRAP)
     }
 
     private fun formatBytes(bytes: Long): String = when {
@@ -718,13 +802,13 @@ class SendMessageUseCase @Inject constructor(
         return clean.ifBlank { "Chat" }
     }
 
-    private fun generateFallbackTitle(prompt: String): String {
+    private fun generateSimulationInitialTitle(prompt: String): String {
         val clean = prompt.trim()
             .replace(Regex("""^(hallo|hi|hey|guten tag|bitte|kannst du|kannst du mir|wie|was|warum|wo|wer|welche|welcher|welches)\b""", RegexOption.IGNORE_CASE), "")
             .trim(' ', '?', '!', '.', ',', ':', ';', '-')
 
         val target = clean.ifBlank { prompt.trim() }
-        if (target.isBlank()) return "Chat"
+        if (target.isBlank()) return "Neuer Chat"
 
         val words = target.split(Regex("""\s+""")).take(5)
         var title = words.joinToString(" ")

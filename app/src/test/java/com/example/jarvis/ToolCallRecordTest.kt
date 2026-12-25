@@ -43,7 +43,7 @@ class ToolCallRecordTest {
     fun testToolCallRecordListSerialization() {
         val records = listOf(
             ToolCallRecord(tag = "web:search", args = "{}", status = ToolCallStatus.ERROR, result = "Timeout"),
-            ToolCallRecord(tag = "set:title", args = "{}", status = ToolCallStatus.SKIPPED, result = null)
+            ToolCallRecord(tag = "web_search", args = "{}", status = ToolCallStatus.SKIPPED, result = null)
         )
 
         val arr = records.toJsonArray()
@@ -65,13 +65,13 @@ class ToolCallRecordTest {
 
     @Test
     fun testParserHandlesBrokenJson() {
-        val broken = "Text <set:title>{title: 'Kaputt'}</set:title> mehr Text"
+        val broken = "Text <web:search>{query: 'Kaputt'}</web:search> mehr Text"
         val calls = ToolCallParser.parseAllToolCalls(broken)
 
         assertTrue(calls.isNotEmpty())
-        val titleCall = calls.first { it.tag == "set:title" }
-        assertNotNull(titleCall.jsonArgs)
-        assertEquals("Kaputt", titleCall.jsonArgs?.optString("text"))
+        val searchCall = calls.first { it.tag == "web:search" }
+        assertNotNull(searchCall.jsonArgs)
+        assertEquals("Kaputt", searchCall.jsonArgs?.optString("text"))
     }
 
     @Test

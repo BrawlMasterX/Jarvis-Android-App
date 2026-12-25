@@ -138,13 +138,16 @@ class SessionManager(private val context: Context) {
     }
 
     @Synchronized
-    fun updateSessionTitle(sessionId: String, newTitle: String) {
+    fun updateSessionTitle(sessionId: String, newTitle: String, isInitialSimulationTitle: Boolean = false) {
         flushPendingUpdates()
         val sessions = getSessions().toMutableList()
         val session = sessions.find { it.id == sessionId }
         if (session != null) {
             session.title = newTitle.trim().ifEmpty { "Neuer Chat" }
-            session.lastUpdated = System.currentTimeMillis()
+            session.isInitialSimulationTitle = isInitialSimulationTitle
+            // Wichtig: lastUpdated wird hier NICHT gesetzt — die Reihenfolge der
+            // Sessionliste ändert sich nur durch neue Nachrichten, nicht durch
+            // reine Titel-Änderungen.
             saveSessions(sessions)
         }
     }
@@ -184,6 +187,7 @@ class SessionManager(private val context: Context) {
         json.put("lastUpdated", session.lastUpdated)
         json.put("isPinned", session.isPinned)
         json.put("folder", session.folder ?: JSONObject.NULL)
+        json.put("isInitialSimulationTitle", session.isInitialSimulationTitle)
 
         val messagesArray = JSONArray()
         val currentMsgs = synchronized(session.messages) { session.messages.toList() }
@@ -222,6 +226,7 @@ class SessionManager(private val context: Context) {
         val lastUpdated = json.getLong("lastUpdated")
         val isPinned = json.optBoolean("isPinned", false)
         val folder = if (json.has("folder") && !json.isNull("folder")) json.getString("folder") else null
+        val isInitialSimulationTitle = json.optBoolean("isInitialSimulationTitle", false)
 
         val messages = mutableListOf<ChatMessage>()
         val messagesArray = json.getJSONArray("messages")
@@ -261,7 +266,7 @@ class SessionManager(private val context: Context) {
             )
         }
 
-        return ChatSession(id, title, messages, lastUpdated, isPinned, folder)
+        return ChatSession(id, title, messages, lastUpdated, isPinned, folder, isInitialSimulationTitle)
     }
 
     private fun parseToolCalls(msgJson: JSONObject): List<ToolCallRecord> {

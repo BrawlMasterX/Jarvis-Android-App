@@ -18,7 +18,7 @@ data class ParsedToolCall(
  * Parser für das Erfassen von Inline-Tool-Tags im Format <tag>{"param":"value"}</tag>.
  *
  * Tolerant gegenüber typischen Abweichungen kleiner lokaler Modelle:
- *  - Tag-Namen-Varianten: <set:title>, <set_title>, <set-title> werden normalisiert.
+ *  - Tag-Namen-Varianten: <web_search>, <web-search> werden normalisiert.
  *  - Parameter-Namen-Varianten: "title", "query", "param", "params", "value", "name", "text" ...
  *    werden — einheitlich für ALLE Tools — auf den kanonischen Schlüssel
  *    "text" gemappt (siehe [ToolArgs]).
@@ -34,8 +34,8 @@ object ToolCallParser {
     // Regex für das Auffinden von Eröffnungs-Tags <tag>
     private val OPEN_TAG_REGEX = Regex("""<([a-zA-Z0-9_:-]+)>""")
 
-    // Fallback-Regex für <tag>JSON</tag> (unterstützt auch Varianten wie </tag-name>, </set:title> oder unvollständige Schließ-Tags)
-    private val TOOL_TAG_FALLBACK_REGEX = Regex("""<([a-zA-Z0-9_:-]+)>\s*(\{.*?\})\s*(</[a-zA-Z0-9_:-]+>|)""", RegexOption.DOT_MATCHES_ALL)
+    // Fallback-Regex für <tag>INHALT</tag> (unterstützt JSON, URLs, rohen Text und unvollständige Schließ-Tags)
+    private val TOOL_TAG_FALLBACK_REGEX = Regex("""<([a-zA-Z0-9_:-]+)>\s*(.*?)\s*(</[a-zA-Z0-9_:-]+>|$)""", RegexOption.DOT_MATCHES_ALL)
 
     // Entfernt Denk-(Think)-Blöcke: sowohl gepaarte <think>...</think> als auch unvollständige <think>... am Textende sofort beim Streaming.
     // Der Negative-Lookahead (?![\w:-]) schützt State-Tags wie <think:active>
@@ -106,7 +106,7 @@ object ToolCallParser {
     data class SplitThinking(val thinking: String, val answer: String)
 
     // Hart kanonisierte Fallback-Tags, auch wenn die Registry (vorübergehend) leer ist.
-    private val FALLBACK_KNOWN_TAGS = setOf("set:title", "set_title", "set-title", "web:search", "web_search", "web-search")
+    private val FALLBACK_KNOWN_TAGS = setOf("web:search", "web_search", "web-search", "open:url", "open_url", "open-url")
 
     // Key-Value-Fallback für fehlerhaftes JSON (Anführungszeichen beliebig, Keys variantentolerant).
     // Einheitlich für ALLE Tools: jede tolerierte Alias-Variante wird auf den kanonischen Key gemappt.
@@ -124,8 +124,8 @@ object ToolCallParser {
     }
 
     /**
-     * Normalisiert Tag-Namens-Varianten (z. B. <set_title>, <set-title>) auf den
-     * registrierten Tool-Tag-Namen (z. B. set:title). Unbekannte Tags bleiben unverändert.
+     * Normalisiert Tag-Namens-Varianten (z. B. <web_search>, <web-search>) auf den
+     * registrierten Tool-Tag-Namen (z. B. web:search). Unbekannte Tags bleiben unverändert.
      */
     fun normalizeTag(tag: String): String {
         if (tag.isEmpty()) return tag
@@ -274,6 +274,12 @@ object ToolCallParser {
                 jsonArgs = argsFromKeyValues(jsonContent)
             }
 
+            // Fallback 2: Wenn der Inhalt kein JSON ist (z. B. <open:url>https://example.com</open:url>
+            // oder <web:search>Suchbegriff</web:search>), nutze den rohen Text direkt als kanonischen Wert.
+            if (jsonArgs == null && cleanedJsonContent.isNotBlank() && !cleanedJsonContent.startsWith("{")) {
+                jsonArgs = JSONObject().put(ToolArgs.CANONICAL_KEY, cleanedJsonContent)
+            }
+
             // Args kanonisieren: einheitlicher Schlüssel "text" für ALLE Tools.
             // Wird kein Wert erkannt, bleiben die Original-Args stehen — das Tool
             // gibt dann eine korrigierende Fehlermeldung ans Modell zurück.
@@ -289,37 +295,6 @@ object ToolCallParser {
                     endIndex = matchEndIndex,
                 )
             )
-        }
-
-        // Ergänzende Fallback-Suche speziell für <set:title> (und Varianten), falls die KI
-        // kein JSON innerhalb des Tags verwendet, z. B. <set:title>Kandel Wetter</set:title>
-        if (result.none { it.tag == "set:title" } && ToolRegistry.getTool("set:title") != null) {
-            val titleTagRegex = Regex(
-                """<set[:_-]title>(.*?)(</set[:_-]title>|</title>|>|$)""",
-                RegexOption.DOT_MATCHES_ALL
-            )
-            val titleMatch = titleTagRegex.find(textWithoutThink)
-            if (titleMatch != null) {
-                val rawVal = titleMatch.groupValues[1]
-                    .replace(Regex("""^\s*\{?\s*["']?(?:title|param(?:s)?|value|name|text)["']?\s*[:=]\s*["']?"""), "")
-                    .replace(Regex("""["']?\s*\}?\s*$"""), "")
-                    .trim()
-                if (rawVal.isNotBlank() && rawVal.length <= 60) {
-                    val fallbackJsonArgs = try { JSONObject().put(ToolArgs.CANONICAL_KEY, rawVal) } catch (_: Exception) { null }
-                    if (fallbackJsonArgs != null) {
-                        result.add(
-                            ParsedToolCall(
-                                tag = "set:title",
-                                jsonContent = "{\"${ToolArgs.CANONICAL_KEY}\":\"$rawVal\"}",
-                                jsonArgs = fallbackJsonArgs,
-                                fullMatchedText = titleMatch.value,
-                                startIndex = titleMatch.range.first,
-                                endIndex = titleMatch.range.last + 1
-                            )
-                        )
-                    }
-                }
-            }
         }
 
         return result
@@ -359,9 +334,8 @@ object ToolCallParser {
 
     /**
      * Entfernt Tool-Tags aus dem Text zur sauberen Anzeige:
-     * vollständige <tag>{...}</tag>-Aufrufe, verwaiste Einzel-Tags (</set:title>, <set_title>),
-     * abgeschnittene Schließ-Tags (</web:search), unvollständige Aufrufe am Textende
-     * und State-Tags (z. B. <think:active></think:active>).
+     * vollständige <tag>{...}</tag>-Aufrufe, verwaiste Einzel-Tags, abgeschnittene Schließ-Tags,
+     * unvollständige Aufrufe am Textende und State-Tags (z. B. <think:active></think:active>).
      */
     fun removeToolCalls(text: String): String {
         val withoutThink = THINK_BLOCK_REGEX.replace(text, "")
@@ -370,9 +344,25 @@ object ToolCallParser {
         val withoutStateTags = STATE_TAG_REGEX.replace(withoutOrphans, "")
         val danglingRegex = Regex("""<([a-zA-Z0-9_:-]+)>\s*\{.*$""", RegexOption.DOT_MATCHES_ALL)
         val withoutDangling = danglingRegex.replace(withoutStateTags, "")
-        // Trailing abgeschnittene Schließ- oder Öffnungs-Tags am Textende entfernen (z. B. </web:search oder </set:title)
+        // Trailing abgeschnittene Schließ- oder Öffnungs-Tags am Textende entfernen (z. B. </web:search oder </set_title)
         val trailingTruncatedRegex = Regex("""</?[a-zA-Z0-9_:-]*$""")
-        return trailingTruncatedRegex.replace(withoutDangling, "").trim()
+        val withoutTrailing = trailingTruncatedRegex.replace(withoutDangling, "").trim()
+
+        val lines = withoutTrailing.lines().toMutableList()
+        while (lines.isNotEmpty()) {
+            val lastLine = lines.last().trim()
+            val isLeakedJson = (lastLine.startsWith("{") && lastLine.endsWith("}")) ||
+                    lastLine.contains("\"title\"") ||
+                    lastLine.contains("\"text\"") ||
+                    lastLine.startsWith("title:") ||
+                    lastLine.startsWith("text:")
+            if (isLeakedJson) {
+                lines.removeAt(lines.size - 1)
+            } else {
+                break
+            }
+        }
+        return lines.joinToString("\n").trim()
     }
 
     /** State-Tags aller ThinkModeState-Spezifikationen inkl. Namens-Varianten. */
@@ -387,7 +377,7 @@ object ToolCallParser {
     private val ORPHAN_TOOL_TAG_REGEX: Regex by lazy {
         val variants = ToolRegistry.getAllTags()
             .flatMap { listOf(it, it.replace(':', '_'), it.replace('-', ':'), it.replace(':', '-')) }
-            .toSet() + setOf("set:title", "set_title", "set-title", "web:search", "web_search", "web-search", "title", "tool_call")
+            .toSet() + setOf("web:search", "web_search", "web-search", "open:url", "open_url", "open-url", "tool_call")
         Regex("""</?(?:${variants.joinToString("|") { Regex.escape(it) }})(?:>|(?=[\s\n\r]|$))""")
     }
 }

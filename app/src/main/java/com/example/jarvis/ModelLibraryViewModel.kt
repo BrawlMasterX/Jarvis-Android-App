@@ -201,6 +201,35 @@ class ModelLibraryViewModel @Inject constructor(
     }
 
     /**
+     * Überprüft, ob AICore / Gemini Nano auf dem Gerät verfügbar ist.
+     */
+    fun checkAiCoreStatus(onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            val result = modelManager.checkAiCoreAvailability()
+            if (result.isSuccess) {
+                onResult(true, result.getOrNull() ?: "AICore verfügbar")
+            } else {
+                onResult(false, result.exceptionOrNull()?.message ?: "AICore nicht verfügbar auf diesem Gerät")
+            }
+        }
+    }
+
+    /**
+     * Speichert das AICore Modell.
+     */
+    fun saveAiCoreModel() {
+        viewModelScope.launch {
+            val success = modelManager.saveAiCoreModel()
+            if (success) {
+                sendEvent(ModelLibraryUiEvent.ShowToast("AICore hinzugefügt!"))
+                sendEvent(ModelLibraryUiEvent.NavigateToMain)
+            } else {
+                sendEvent(ModelLibraryUiEvent.ShowToast("Fehler beim Hinzufügen von AICore!", isLong = true))
+            }
+        }
+    }
+
+    /**
      * Löscht ein Modell aus der Modellverwaltung.
      */
     fun deleteModel(modelInfo: ModelInfo) {

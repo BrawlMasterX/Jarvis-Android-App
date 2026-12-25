@@ -17,6 +17,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
+import com.example.jarvis.domain.usecase.ChatTitleGenerator
+
 /**
  * UI State für den Chat.
  */
@@ -24,6 +26,8 @@ data class ChatUiState(
     val activeSession: ChatSession? = null,
     val chatHistory: List<ChatMessage> = emptyList(),
     val isLoading: Boolean = false,
+    val isGeneratingTitle: Boolean = false,
+    val titleGenerationError: String? = null,
     val modelName: String? = null,
     val showModelSelectionSheet: Boolean = false,
     val modelUnreachableError: String? = null,
@@ -112,13 +116,15 @@ class ChatViewModel @Inject constructor(
 
     fun createNewChat(): ChatSession {
         stopGeneration()
-        val newSession = ChatSession(title = "Neuer Chat")
+        val newSession = ChatSession(initialTitle = "Neuer Chat")
         AppState.currentActiveSessionId = newSession.id
         _uiState.update {
             it.copy(
                 activeSession = newSession,
                 chatHistory = emptyList(),
-                isLoading = false
+                isLoading = false,
+                isGeneratingTitle = false,
+                titleGenerationError = null
             )
         }
         return newSession
@@ -132,8 +138,41 @@ class ChatViewModel @Inject constructor(
             it.copy(
                 activeSession = session,
                 chatHistory = safeMessages,
-                isLoading = false
+                isLoading = false,
+                isGeneratingTitle = false,
+                titleGenerationError = null
             )
+        }
+    }
+
+    fun generateTitleForActiveSession(onSessionUpdated: () -> Unit = {}) {
+        val active = _uiState.value.activeSession ?: return
+        if (active.messages.isEmpty()) return
+
+        _uiState.update { it.copy(isGeneratingTitle = true, titleGenerationError = null) }
+
+        viewModelScope.launch {
+            val result = ChatTitleGenerator.generateTitle(modelManager, active.messages)
+            result.onSuccess { newTitle ->
+                active.title = newTitle
+                active.isInitialSimulationTitle = false
+                sessionManager.updateSession(active)
+                onSessionUpdated()
+                _uiState.update {
+                    it.copy(
+                        activeSession = active,
+                        isGeneratingTitle = false,
+                        titleGenerationError = null
+                    )
+                }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        isGeneratingTitle = false,
+                        titleGenerationError = error.message ?: "Titel konnte nicht generiert werden"
+                    )
+                }
+            }
         }
     }
 
@@ -261,8 +300,42 @@ class ChatViewModel @Inject constructor(
             } finally {
                 _uiState.update { it.copy(isLoading = false) }
                 activeGenerationJob = null
+                maybeAutoGenerateTitle(onSessionUpdated)
             }
         }
+    }
+
+    /**
+     * Titel-Auto-Generierung gemäß App-Einstellung [TitleAutoMode]:
+     *  - [TitleAutoMode.NEVER]: nie (nur manuell per Button)
+     *  - [TitleAutoMode.INITIAL]: einmal, direkt nach dem allerersten Nachrichtenaustausch
+     *  - [TitleAutoMode.EVERY_MESSAGE]: nach jeder Nutzernachricht
+     */
+    private fun maybeAutoGenerateTitle(onSessionUpdated: () -> Unit) {
+        val mode = AppSettings.getTitleAutoMode(appContext)
+        if (mode == TitleAutoMode.NEVER) return
+
+        val session = _uiState.value.activeSession ?: return
+        val userMsgCount = synchronized(session.messages) { session.messages.count { it.isUser } }
+        if (userMsgCount == 0) return
+        // INITIAL-Modus: nur beim allerersten Nachrichtenaustausch automatisch generieren.
+        if (mode == TitleAutoMode.INITIAL && userMsgCount > 1) return
+
+        generateTitleForActiveSession(onSessionUpdated)
+    }
+
+    /**
+     * Benennt die AKTIVE Session um (Live-Update von TopBar + Drawer) OHNE die
+     * Reihenfolge der Sessionliste zu ändern — [SessionManager.updateSessionTitle]
+     * berührt lastUpdated nicht mehr.
+     */
+    fun renameActiveSessionTitle(newTitle: String) {
+        val session = _uiState.value.activeSession ?: return
+        session.title = newTitle.trim().ifEmpty { "Neuer Chat" }
+        sessionManager.updateSessionTitle(session.id, session.title)
+        // Snapshot-State (ChatSession.title) aktualisiert Drawer + TopBar sofort —
+        // kein copy() mehr nötig.
+        _uiState.update { it.copy(activeSession = session) }
     }
 
     fun deleteMessage(messageId: String, onSessionUpdated: () -> Unit = {}) {

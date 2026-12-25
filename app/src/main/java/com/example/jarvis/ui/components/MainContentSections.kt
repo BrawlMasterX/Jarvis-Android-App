@@ -7,9 +7,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -20,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -48,7 +51,7 @@ import com.example.jarvis.ModelInfo
 import com.example.jarvis.ModelLibraryActivity
 import com.example.jarvis.ModelStatusInfo
 import com.example.jarvis.SettingsActivity
-import com.example.jarvis.AppState
+import com.example.jarvis.R
 import com.example.jarvis.model.Attachment
 import com.example.jarvis.model.AttachmentSource
 import com.example.jarvis.model.AttachmentType
@@ -58,11 +61,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.tooling.preview.Preview
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.graphics.Brush
 
 /**
  * Der komplette drawerContent-Block des ModalNavigationDrawers:
@@ -287,7 +293,7 @@ fun ChatDrawerContent(
  * Der topBar-Block des Scaffolds: Session-Titel, Modell-Chip mit Status-Punkt,
  * Live-Countdown und Detail-Dialog bei Klick.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatTopBar(
     currentModel: ModelInfo,
@@ -300,7 +306,9 @@ fun ChatTopBar(
     onNewChat: () -> Unit,
     onExtendTimer: () -> Unit = {},
     onUnloadModel: () -> Unit = {},
-    onRefreshStatus: () -> Unit = {}
+    onRefreshStatus: () -> Unit = {},
+    onGenerateTitle: (() -> Unit)? = null,
+    isGeneratingTitle: Boolean = false
 ) {
     var showStatusDialog by remember { mutableStateOf(false) }
 
@@ -310,6 +318,7 @@ fun ChatTopBar(
         ModelEngineState.REMOTE -> Color(0xFF2196F3)
         ModelEngineState.UNLOADED -> Color(0xFF9E9E9E)
         ModelEngineState.SIMULATION -> Color(0xFF9C27B0)
+        ModelEngineState.AICORE -> Color(0xFF00BCD4)
     }
 
     val displayName = if (currentModel.isSimulation) "Simulations-Modus" else "KI: ${currentModel.displayName}"
@@ -335,11 +344,17 @@ fun ChatTopBar(
                     tonalElevation = 1.dp,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .clickable {
-                            keyboardController?.hide()
-                            onRefreshStatus()
-                            showStatusDialog = true
-                        }
+                        .combinedClickable(
+                            onClick = {
+                                keyboardController?.hide()
+                                onShowModelSelection()
+                            },
+                            onLongClick = {
+                                keyboardController?.hide()
+                                onRefreshStatus()
+                                showStatusDialog = true
+                            }
+                        )
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -388,6 +403,29 @@ fun ChatTopBar(
         },
         actions = {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onGenerateTitle != null) {
+                    IconButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            onGenerateTitle()
+                        },
+                        enabled = !isGeneratingTitle
+                    ) {
+                        if (isGeneratingTitle) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = "Titel mit KI generieren",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
                 IconButton(onClick = {
                     keyboardController?.hide()
                     onNewChat()
@@ -434,6 +472,7 @@ fun ChatTopBar(
                         ModelEngineState.REMOTE -> "🌐 Remote-Server verbunden (Ollama / PC)"
                         ModelEngineState.UNLOADED -> "⚪ Nicht im RAM (wird bei nächster Nachricht automatisch geladen)"
                         ModelEngineState.SIMULATION -> "⚡ Simulations-Modus aktiv"
+                        ModelEngineState.AICORE -> "🤖 AICore (On-Device System-Modell bereit)"
                     }
                     Text(text = statusText, fontSize = 13.sp)
 
@@ -598,9 +637,10 @@ fun MessageInputBar(
     onRemoveAttachment: ((Attachment) -> Unit)? = null
 ) {
     var showAttachSheet by remember { mutableStateOf(false) }
-    // Der "+"-Button erscheint nur, wenn das aktiven Modell die Capability hat
-    // (wie bei professionellen KIs: Upload-Option ist modellabhängig).
-    val attachmentsEnabled = (supportsVision || supportsFileUploads) && onAttachmentSourceRequest != null
+    // Der "+"-Button ist immer verfügbar: Textdateien werden für JEDES Modell
+    // als Textextrakt in den Prompt injected; Foto/Kamera-Angebote bleiben im
+    // Sheet an die Vision-Capability des Modells gebunden.
+    val attachmentsEnabled = onAttachmentSourceRequest != null
     val canSend = textInput.isNotBlank() || attachments.isNotEmpty()
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -744,17 +784,17 @@ fun MessageInputBar(
                         }
                     )
                 }
-                if (supportsFileUploads) {
-                    AttachmentSourceTile(
-                        emoji = "📄",
-                        title = "Datei",
-                        subtitle = "Dokument aus dem Storage öffnen",
-                        onClick = {
-                            showAttachSheet = false
-                            onAttachmentSourceRequest(AttachmentSource.FILE)
-                        }
-                    )
-                }
+                // Datei-Upload ist für JEDES Modell verfügbar: Textdateien werden
+                // als Textextrakt in den Prompt injected (auch ohne Vision-Capability).
+                AttachmentSourceTile(
+                    emoji = "📄",
+                    title = "Datei",
+                    subtitle = "Dokument aus dem Storage öffnen",
+                    onClick = {
+                        showAttachSheet = false
+                        onAttachmentSourceRequest(AttachmentSource.FILE)
+                    }
+                )
             }
         }
     }
@@ -1093,32 +1133,217 @@ fun SessionRenameDialog(
     newTitle: String,
     onNewTitleChange: (String) -> Unit,
     onSave: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onGenerateAiTitle: (() -> Unit)? = null,
+    isGeneratingTitle: Boolean = false,
+    generationError: String? = null
 ) {
+    val jarvisPrimary = Color(colorResource(id = R.color.jarvis_primary).value)
+    val jarvisPrimaryDark = Color(colorResource(id = R.color.jarvis_primary_dark).value)
+    val jarvisSurface = Color(colorResource(id = R.color.jarvis_surface).value)
+    val jarvisSurfaceVariant = Color(colorResource(id = R.color.jarvis_surface_variant).value)
+    val jarvisTextMain = Color(colorResource(id = R.color.jarvis_text_main).value)
+    val jarvisTextSecondary = Color(colorResource(id = R.color.jarvis_text_secondary).value)
+    val jarvisError = Color(colorResource(id = R.color.jarvis_error).value)
+
+    // Eigene Akzentfarbe (Tertiary) für den KI-Titel-Button — bewusst anders
+    // als die Primary-Farbe des übrigen UI, damit er als "KI-Aktion" hervorsticht.
+    val jarvisTertiary = MaterialTheme.colorScheme.tertiary
+    val jarvisOnTertiary = MaterialTheme.colorScheme.onTertiary
+
+    val aiGradient = Brush.horizontalGradient(
+        colors = listOf(
+            jarvisTertiary,
+            jarvisPrimaryDark
+        )
+    )
+
+    val disabledAiGradient = Brush.horizontalGradient(
+        colors = listOf(
+            jarvisTertiary.copy(alpha = 0.35f),
+            jarvisPrimaryDark.copy(alpha = 0.35f)
+        )
+    )
+
     AlertDialog(
         onDismissRequest = { onDismiss() },
+        containerColor = jarvisSurface,
+        titleContentColor = jarvisTextMain,
+        textContentColor = jarvisTextMain,
         title = { Text("Chat umbenennen") },
         text = {
-            OutlinedTextField(
-                value = newTitle,
-                onValueChange = { onNewTitleChange(it) },
-                singleLine = true,
-                label = { Text("Neuer Titel") }
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = newTitle,
+                    onValueChange = { onNewTitleChange(it) },
+                    singleLine = true,
+                    label = { Text("Neuer Titel") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = jarvisTextMain,
+                        unfocusedTextColor = jarvisTextMain,
+                        focusedContainerColor = jarvisSurfaceVariant,
+                        unfocusedContainerColor = jarvisSurfaceVariant,
+                        focusedBorderColor = jarvisPrimary,
+                        unfocusedBorderColor = jarvisTextSecondary,
+                        focusedLabelColor = jarvisPrimary,
+                        unfocusedLabelColor = jarvisTextSecondary,
+                        cursorColor = jarvisPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (onGenerateAiTitle != null) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = { onGenerateAiTitle() },
+                        enabled = !isGeneratingTitle,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = jarvisOnTertiary,
+                            disabledContainerColor = Color.Transparent,
+                            disabledContentColor = jarvisTextMain.copy(alpha = 0.7f)
+                        ),
+                        contentPadding = PaddingValues(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                brush = if (!isGeneratingTitle) aiGradient else disabledAiGradient
+                            )
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            if (isGeneratingTitle) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = jarvisOnTertiary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Generiere...")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Mit KI generieren")
+                            }
+                        }
+                    }
+                }
+
+                if (!generationError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = generationError,
+                        color = jarvisError,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
         },
         confirmButton = {
-            TextButton(onClick = {
-                onSave(newTitle)
-            }) {
+            TextButton(
+                onClick = { onSave(newTitle) },
+                enabled = !isGeneratingTitle,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = jarvisPrimary,
+                    disabledContentColor = jarvisTextSecondary
+                )
+            ) {
                 Text("Speichern")
             }
         },
         dismissButton = {
-            TextButton(onClick = { onDismiss() }) {
+            TextButton(
+                onClick = { onDismiss() },
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = jarvisTextSecondary
+                )
+            ) {
                 Text("Abbrechen")
             }
         }
     )
+}
+
+
+
+/**
+ * Vorschlagsbubble im Chat-Fenster zur KI-Titelgenerierung.
+ */
+@Composable
+fun InitialTitleSuggestionBubble(
+    isGenerating: Boolean,
+    onGenerateClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+        shadowElevation = 2.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = "Titel mit KI generieren",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        text = "Erstelle einen präzisen Titel aus dem Gespräch",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    )
+                }
+            }
+            if (isGenerating) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                TextButton(
+                    onClick = onGenerateClick,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text("Generieren", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
 }
 
 /**

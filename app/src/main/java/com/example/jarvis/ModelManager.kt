@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.widget.Toast
+import com.example.jarvis.engine.AiCoreChatEngine
 import com.example.jarvis.engine.ChatEngine
 import com.example.jarvis.engine.ChatStreamEvent
 import com.example.jarvis.engine.LlamaCppChatEngine
@@ -117,7 +118,65 @@ class ModelManager(private val context: Context) {
         return when (modelInfo) {
             is ModelInfo.Local -> LlamaCppChatEngine(modelInfo.path, enableThinking = modelInfo.supportsThinking)
             is ModelInfo.Ollama -> OllamaChatEngine(rawUrl = modelInfo.url, modelName = modelInfo.modelName, apiKey = null, enableThinking = modelInfo.supportsThinking)
+            is ModelInfo.AiCore -> AiCoreChatEngine()
             is ModelInfo.Simulation -> SimulatedChatEngine()
+        }
+    }
+
+    /**
+     * Überprüft, ob AICore / Gemini Nano auf dem Gerät (z.B. Samsung S25) verfügbar ist.
+     */
+    suspend fun checkAiCoreAvailability(): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val engine = AiCoreChatEngine()
+            engine.testConnection()
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Speichert das AICore Modell in der Modellbibliothek.
+     */
+    suspend fun saveAiCoreModel(): Boolean = withContext(Dispatchers.IO) {
+        _isLoading.value = true
+        try {
+            val aicoreId = "aicore_system_model"
+            val key = aicoreId.hashCode().toString()
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+            val modelInfo = ModelInfo.AiCore(
+                id = aicoreId,
+                name = "AICore",
+                customName = null,
+                description = "Google's lokale KI Nano 4 Fast",
+                supportsFileUploads = true,
+                supportsVision = true,
+                supportsThinking = false,
+                addedDate = System.currentTimeMillis()
+            )
+
+            modelInfo.saveToPrefs(prefs, key)
+
+            val allModels = prefs.getStringSet(KEY_ALL_MODELS, emptySet())?.toMutableSet() ?: mutableSetOf()
+            allModels.add(aicoreId)
+            prefs.edit()
+                .putStringSet(KEY_ALL_MODELS, allModels)
+                .putString(KEY_LAST_MODEL_PATH, aicoreId)
+                .apply()
+
+            localModelPath = aicoreId
+            chatEngine = AiCoreChatEngine()
+            _currentModel.value = modelInfo
+            refreshAvailableModels()
+            resetInactivityTimer()
+            Log.d(TAG, "AICore model saved and switched")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save AICore model", e)
+            false
+        } finally {
+            _isLoading.value = false
         }
     }
 
@@ -148,6 +207,13 @@ class ModelManager(private val context: Context) {
                     customName = customName?.ifBlank { null },
                     url = remoteUrl ?: modelInfo.url,
                     modelName = remoteModelName?.ifBlank { null },
+                    description = description?.ifBlank { null },
+                    supportsFileUploads = supportsFileUploads,
+                    supportsVision = supportsVision,
+                    supportsThinking = supportsThinking
+                )
+                is ModelInfo.AiCore -> modelInfo.copy(
+                    customName = customName?.ifBlank { null },
                     description = description?.ifBlank { null },
                     supportsFileUploads = supportsFileUploads,
                     supportsVision = supportsVision,
@@ -408,6 +474,14 @@ class ModelManager(private val context: Context) {
     suspend fun refreshLiveModelStatus() = withContext(Dispatchers.IO) {
         val current = _currentModel.value
         when {
+            current is ModelInfo.AiCore -> {
+                _modelStatus.value = ModelStatusInfo(
+                    state = ModelEngineState.AICORE,
+                    modelName = current.displayName,
+                    remainingSeconds = -1,
+                    systemMemoryInfo = getSystemMemoryUsageInfo()
+                )
+            }
             current.isSimulation -> {
                 _modelStatus.value = ModelStatusInfo(
                     state = ModelEngineState.SIMULATION,
@@ -486,6 +560,16 @@ class ModelManager(private val context: Context) {
         countdownJob?.cancel()
 
         val current = _currentModel.value
+
+        if (current is ModelInfo.AiCore) {
+            _modelStatus.value = ModelStatusInfo(
+                state = ModelEngineState.AICORE,
+                modelName = current.displayName,
+                remainingSeconds = -1,
+                systemMemoryInfo = getSystemMemoryUsageInfo()
+            )
+            return
+        }
 
         if (current.isSimulation) {
             _modelStatus.value = ModelStatusInfo(
@@ -584,6 +668,15 @@ class ModelManager(private val context: Context) {
 
     fun preloadModel() {
         val current = _currentModel.value
+        if (current is ModelInfo.AiCore) {
+            _modelStatus.value = ModelStatusInfo(
+                state = ModelEngineState.AICORE,
+                modelName = current.displayName,
+                remainingSeconds = -1,
+                systemMemoryInfo = getSystemMemoryUsageInfo()
+            )
+            return
+        }
         if (!current.isSimulation && !current.isRemote) {
             userManuallyUnloaded = false
             managerScope.launch(Dispatchers.IO) {

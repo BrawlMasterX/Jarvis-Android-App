@@ -35,6 +35,9 @@ class SettingsActivity : ComponentActivity() {
                     onBack = { finish() },
                     onModelsClick = {
                         startActivity(Intent(this, ModelLibraryActivity::class.java))
+                    },
+                    onTitleSettingsClick = {
+                        startActivity(Intent(this, TitleSettingsActivity::class.java))
                     }
                 )
             }
@@ -46,7 +49,8 @@ class SettingsActivity : ComponentActivity() {
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit = {},
-    onModelsClick: () -> Unit = {}
+    onModelsClick: () -> Unit = {},
+    onTitleSettingsClick: () -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val isInPreview = androidx.compose.ui.platform.LocalInspectionMode.current
@@ -115,6 +119,43 @@ fun SettingsScreen(
                             )
                             Text(
                                 "Verwalten Sie Ihre geladenen KI-Modelle",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            item {
+                ElevatedCard(
+                    onClick = onTitleSettingsClick,
+                    shape = RoundedCornerShape(24.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Chat-Titel & Automatisierung",
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                            )
+                            Text(
+                                "Modus für KI-Titelgenerierung verwalten",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }

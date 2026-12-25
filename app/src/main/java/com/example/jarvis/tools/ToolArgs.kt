@@ -32,7 +32,8 @@ object ToolArgs {
         "title", "query", "q", "search", "suchbegriff",
         "value", "name", "input", "param", "params", "parameter",
         "newtitle", "new_title", "new-title",
-        "chatname", "chat_title", "chat-title"
+        "chatname", "chat_title", "chat-title",
+        "url", "link", "href", "webpage", "site"
     )
 
     /** Prueft, ob ein Key (egal in welcher Schreibweise) als Wert-Alias gilt. */

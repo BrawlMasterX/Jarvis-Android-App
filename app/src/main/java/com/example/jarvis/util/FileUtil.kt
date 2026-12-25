@@ -1,8 +1,12 @@
 package com.example.jarvis.util
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import android.widget.Toast
+import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
 
@@ -26,6 +30,10 @@ object FileUtil {
     ): File? {
         return try {
             val destinationFile = File(context.filesDir, fileName)
+            // Elternordner sicher anlegen — sonst schlägt der allererste
+            // Datei-Import fehl, wenn filesDir/attachments/<sessionId>/ noch
+            // nicht existiert (FileNotFound-Bug beim Datei-Upload).
+            destinationFile.parentFile?.mkdirs()
             var totalBytes = -1L
             try {
                 val pfd = context.contentResolver.openFileDescriptor(uri, "r")
@@ -63,5 +71,38 @@ object FileUtil {
             Log.e(TAG, "Failed to copy file from $uri to internal storage", e)
             null
         }
+    }
+
+    /**
+     * Öffnet eine Datei aus dem internen App-Storage in einer externen App
+     * (Viewer) per [Intent.ACTION_VIEW]. Dateien in [Context.filesDir] sind
+     * privat — daher wird eine [FileProvider]-URI mit temporärem
+     * Lese-Zugriffsrecht für die Ziel-App ausgestellt.
+     *
+     * @param mimeType echter MIME-Typ des Anhangs (z.B. "application/pdf");
+     *                 sonst wird ein Typ-Unabhängiger Picker (*&#47;*) genutzt.
+     */
+    fun openFileExternally(context: Context, file: File, mimeType: String?) {
+        if (!file.exists()) {
+            Toast.makeText(context, "Datei nicht gefunden", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        try {
+            context.startActivity(buildViewIntent(uri, mimeType ?: "*/*"))
+        } catch (_: ActivityNotFoundException) {
+            // Fallback: Typ-Unabhängigen Intent versuchen (manche Viewer ignorieren MIME-Typen)
+            try {
+                context.startActivity(buildViewIntent(uri, "*/*"))
+            } catch (e: Exception) {
+                Log.w(TAG, "Keine App zum Öffnen von ${file.name}", e)
+                Toast.makeText(context, "Keine App zum Öffnen dieser Datei verfügbar", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun buildViewIntent(uri: Uri, mimeType: String): Intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mimeType)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 }

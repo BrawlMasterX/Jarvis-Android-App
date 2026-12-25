@@ -13,6 +13,7 @@ class JarvisApplication : Application(), Application.ActivityLifecycleCallbacks 
 
     override fun onCreate() {
         super.onCreate()
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(this)
         registerActivityLifecycleCallbacks(this)
         NotificationHelper.createNotificationChannel(this)
     }

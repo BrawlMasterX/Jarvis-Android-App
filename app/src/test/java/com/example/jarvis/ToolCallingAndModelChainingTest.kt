@@ -1,12 +1,10 @@
 package com.example.jarvis
 
-import com.example.jarvis.tools.SetTitleTool
 import com.example.jarvis.tools.Tool
 import com.example.jarvis.tools.ToolCallParser
 import com.example.jarvis.tools.ToolContext
 import com.example.jarvis.tools.ToolPromptBuilder
 import com.example.jarvis.tools.ToolRegistry
-import com.example.jarvis.tools.WebSearchTool
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -18,9 +16,10 @@ class ToolCallingAndModelChainingTest {
 
     @Test
     fun testToolRegistryAndDefaultTools() {
-        val setTitleTool = ToolRegistry.getTool("set:title")
-        assertNotNull(setTitleTool)
-        assertTrue(setTitleTool is SetTitleTool)
+        val webSearchTool = ToolRegistry.getTool("web:search")
+        assertNotNull(webSearchTool)
+        val openUrlTool = ToolRegistry.getTool("open:url")
+        assertNotNull(openUrlTool)
     }
 
     @Test
@@ -50,10 +49,37 @@ class ToolCallingAndModelChainingTest {
 
     @Test
     fun testToolPromptBuilder() {
-        val instructions = ToolPromptBuilder.buildInstructions(includeTitleInstruction = true)
+        val instructions = ToolPromptBuilder.buildInstructions()
         assertTrue(instructions.contains("<web:search>"))
-        assertTrue(instructions.contains("<set:title>"))
-        assertTrue(instructions.lowercase().contains("titel"))
+        assertTrue(instructions.contains("<open:url>"))
+    }
+
+    @Test
+    fun testOpenUrlToolParsing() {
+        val rawText = "Ich öffne die URL. <open:url>{\"url\": \"https://example.com\"}</open:url> Bitte warten."
+        val calls = ToolCallParser.parseAllToolCalls(rawText)
+
+        assertEquals(1, calls.size)
+        val call = calls.first()
+        assertEquals("open:url", call.tag)
+        assertEquals("https://example.com", call.jsonArgs?.optString("text"))
+
+        val cleaned = ToolCallParser.removeToolCalls(rawText)
+        assertEquals("Ich öffne die URL.  Bitte warten.", cleaned)
+    }
+
+    @Test
+    fun testOpenUrlToolRawStringParsing() {
+        val rawText = "Ich lese den Link: <open:url>https://example.com</open:url> Mmoment."
+        val calls = ToolCallParser.parseAllToolCalls(rawText)
+
+        assertEquals(1, calls.size)
+        val call = calls.first()
+        assertEquals("open:url", call.tag)
+        assertEquals("https://example.com", call.jsonArgs?.optString("text"))
+
+        val cleaned = ToolCallParser.removeToolCalls(rawText)
+        assertEquals("Ich lese den Link:  Mmoment.", cleaned)
     }
 
     @Test
@@ -68,54 +94,5 @@ class ToolCallingAndModelChainingTest {
 
         val cleaned = ToolCallParser.removeToolCalls(rawText)
         assertEquals("Ich suche im Netz.  Bitte warten.", cleaned)
-    }
-
-    @Test
-    fun testSetTitleParsingAndCleaning() {
-        val userPromptSnippet = "Wie kann ich Ihnen helfen? <set:title>{\"title\":\"Heute: Wettervoraussage für Morgen\"}</set-title>"
-        val calls = ToolCallParser.parseAllToolCalls(userPromptSnippet)
-
-        assertEquals(1, calls.size)
-        val call = calls.first()
-        assertEquals("set:title", call.tag)
-        assertEquals("{\"title\":\"Heute: Wettervoraussage für Morgen\"}", call.jsonContent)
-
-        val cleaned = ToolCallParser.removeToolCalls(userPromptSnippet)
-        assertEquals("Wie kann ich Ihnen helfen?", cleaned)
-    }
-
-    @Test
-    fun testMalformedJsonTitleParsingFallback() {
-        val malformedSnippet = "Wettersuche <set:title>{\"title\":\"Kandel Wetter\"</title>}</set:title>"
-        val calls = ToolCallParser.parseAllToolCalls(malformedSnippet)
-
-        assertEquals(1, calls.size)
-        val call = calls.first()
-        assertEquals("set:title", call.tag)
-        assertNotNull(call.jsonArgs)
-    }
-
-    @Test
-    fun testStateTagTitleUpdate() {
-        runBlocking {
-            var updatedTitle: String? = null
-            val context = ToolContext(onTitleUpdated = { newTitle ->
-                updatedTitle = newTitle
-            })
-
-            val customSetTitle = object : Tool {
-                override val tag: String = "set:title"
-                override val description: String = "Setzt Titel"
-                override val parameters: Map<String, Any> = emptyMap()
-
-                override suspend fun execute(args: JSONObject, context: ToolContext): String {
-                    context.onTitleUpdated?.invoke("Kotlin Android Dev")
-                    return "OK"
-                }
-            }
-
-            customSetTitle.execute(JSONObject(), context)
-            assertEquals("Kotlin Android Dev", updatedTitle)
-        }
     }
 }

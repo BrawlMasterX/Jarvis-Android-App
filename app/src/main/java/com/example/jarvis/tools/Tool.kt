@@ -9,7 +9,6 @@ import org.json.JSONObject
 data class ToolContext(
     val sessionId: String? = null,
     val modelName: String? = null,
-    val onTitleUpdated: ((String) -> Unit)? = null,
     val onStateChanged: ((String, String) -> Unit)? = null,
     /** App-weiter Context (für Dateizugriffe, z.B. ReadAttachmentTool). */
     val appContext: Context? = null

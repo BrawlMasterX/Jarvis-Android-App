@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- filesDir/attachments/<sessionId>/ — Chat-Anhänge (Dateien werden per ACTION_VIEW in externen Viewer geöffnet) -->
+    <files-path name="attachments" path="attachments/" />
+</paths>

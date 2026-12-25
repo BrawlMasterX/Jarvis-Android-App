@@ -117,6 +117,8 @@ class ModelLibraryActivity : ComponentActivity() {
                         currentModel = uiState.currentModel,
                         onRequestFileSelection = viewModel::prepareFileImport,
                         onSaveRemoteModel = viewModel::saveRemoteModel,
+                        onCheckAiCore = viewModel::checkAiCoreStatus,
+                        onSaveAiCoreModel = viewModel::saveAiCoreModel,
                         onDeleteModel = viewModel::deleteModel,
                         onUpdateModelMetadata = viewModel::updateModelMetadata,
                         onSelectModel = viewModel::selectModel,
@@ -186,6 +188,8 @@ fun ModelLibraryScreen(
     currentModel: ModelInfo,
     onRequestFileSelection: (String?, String?, Boolean, Boolean, Boolean) -> Unit,
     onSaveRemoteModel: (url: String, remoteModelName: String?, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean) -> Unit,
+    onCheckAiCore: ((Boolean, String) -> Unit) -> Unit,
+    onSaveAiCoreModel: () -> Unit,
     onDeleteModel: (ModelInfo) -> Unit,
     onUpdateModelMetadata: (path: String, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean, remoteUrl: String?, remoteModelName: String?) -> Unit,
     onSelectModel: (ModelInfo) -> Unit,
@@ -313,6 +317,11 @@ fun ModelLibraryScreen(
                     onSaveRemoteClick = { url, remoteModelName, customName, desc, files, vision, thinking ->
                         showAddModelSheet = false
                         onSaveRemoteModel(url, remoteModelName, customName, desc, files, vision, thinking)
+                    },
+                    onCheckAiCore = onCheckAiCore,
+                    onSaveAiCoreModel = {
+                        showAddModelSheet = false
+                        onSaveAiCoreModel()
                     }
                 )
             }
@@ -563,6 +572,7 @@ fun EditModelBottomSheet(
             Text(
                 text = when (model) {
                     is ModelInfo.Ollama -> "Ollama Modell bearbeiten"
+                    is ModelInfo.AiCore -> "AICore bearbeiten"
                     else -> "Modell bearbeiten"
                 },
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
@@ -600,61 +610,82 @@ fun EditModelBottomSheet(
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
-            OutlinedTextField(
-                value = customNameInput,
-                onValueChange = { customNameInput = it },
-                label = { Text("Anzeigename") },
-                placeholder = { Text(model.name) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
-            )
+            if (model is ModelInfo.AiCore) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Modell: AICore",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Name ('AICore') und Fähigkeiten (Vision & Datei-Uploads aktiv, Thinking inaktiv) sind für AICore fest vorgegeben und können nicht bearbeitet werden.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                OutlinedTextField(
+                    value = customNameInput,
+                    onValueChange = { customNameInput = it },
+                    label = { Text("Anzeigename") },
+                    placeholder = { Text(model.name) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                )
 
-            Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-            OutlinedTextField(
-                value = descriptionInput,
-                onValueChange = { descriptionInput = it },
-                label = { Text("Beschreibung (optional)") },
-                placeholder = { Text("z. B. Gutes Modell für deutsche Sprache") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
-            )
+                OutlinedTextField(
+                    value = descriptionInput,
+                    onValueChange = { descriptionInput = it },
+                    label = { Text("Beschreibung (optional)") },
+                    placeholder = { Text("z. B. Gutes Modell für deutsche Sprache") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                )
 
-            Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(20.dp))
 
-            Text(
-                text = "Fähigkeiten & Modus",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
-            )
+                Text(
+                    text = "Fähigkeiten & Modus",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-            SwitchRow(
-                title = "📁 Datei-Uploads",
-                subtitle = "Kann Textinhalte aus Dateien verarbeiten",
-                checked = supportsFileUploads,
-                onCheckedChange = { supportsFileUploads = it }
-            )
+                SwitchRow(
+                    title = "📁 Datei-Uploads",
+                    subtitle = "Kann Textinhalte aus Dateien verarbeiten",
+                    checked = supportsFileUploads,
+                    onCheckedChange = { supportsFileUploads = it }
+                )
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-            SwitchRow(
-                title = "👁️ Vision / Bilderkennung",
-                subtitle = "Multimodale Bildverarbeitung",
-                checked = supportsVision,
-                onCheckedChange = { supportsVision = it }
-            )
+                SwitchRow(
+                    title = "👁️ Vision / Bilderkennung",
+                    subtitle = "Multimodale Bildverarbeitung",
+                    checked = supportsVision,
+                    onCheckedChange = { supportsVision = it }
+                )
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-            SwitchRow(
-                title = "🧠 Thinking / Denk-Modus",
-                subtitle = "Modell unterstützt Denken und kann per <think:active> in den Denk-Modus wechseln",
-                checked = supportsThinking,
-                onCheckedChange = { supportsThinking = it }
-            )
+                SwitchRow(
+                    title = "🧠 Thinking / Denk-Modus",
+                    subtitle = "Modell unterstützt Denken und kann per <think:active> in den Denk-Modus wechseln",
+                    checked = supportsThinking,
+                    onCheckedChange = { supportsThinking = it }
+                )
+            }
 
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -678,22 +709,24 @@ fun EditModelBottomSheet(
                     TextButton(onClick = onDismiss) {
                         Text("Abbrechen")
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            onSave(
-                                customNameInput.ifBlank { null },
-                                descriptionInput.ifBlank { null },
-                                supportsFileUploads,
-                                supportsVision,
-                                supportsThinking,
-                                if (model.isRemote) remoteUrlInput.ifBlank { null } else null,
-                                if (model is ModelInfo.Ollama) remoteModelNameInput.ifBlank { null } else null
-                            )
-                        },
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Text("Speichern", fontWeight = FontWeight.Bold)
+                    if (model !is ModelInfo.AiCore) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                onSave(
+                                    customNameInput.ifBlank { null },
+                                    descriptionInput.ifBlank { null },
+                                    supportsFileUploads,
+                                    supportsVision,
+                                    supportsThinking,
+                                    if (model.isRemote) remoteUrlInput.ifBlank { null } else null,
+                                    if (model is ModelInfo.Ollama) remoteModelNameInput.ifBlank { null } else null
+                                )
+                            },
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text("Speichern", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -704,16 +737,18 @@ fun EditModelBottomSheet(
 }
 
 /**
- * BottomSheet zum Hinzufügen lokaler (GGUF/BIN) oder entfernter (Ollama) Modelle.
+ * BottomSheet zum Hinzufügen lokaler (GGUF/BIN), entfernter (Ollama) oder AICore Modelle.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddModelBottomSheet(
     onDismiss: () -> Unit,
     onImportClick: (name: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean) -> Unit,
-    onSaveRemoteClick: (url: String, remoteModelName: String?, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean) -> Unit
+    onSaveRemoteClick: (url: String, remoteModelName: String?, customName: String?, description: String?, files: Boolean, vision: Boolean, thinking: Boolean) -> Unit,
+    onCheckAiCore: ((Boolean, String) -> Unit) -> Unit,
+    onSaveAiCoreModel: () -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Lokal, 1 = Ollama
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Lokal, 1 = Ollama, 2 = AICore
 
     var nameInput by remember { mutableStateOf("") }
     var descInput by remember { mutableStateOf("") }
@@ -723,6 +758,11 @@ fun AddModelBottomSheet(
 
     var urlInput by remember { mutableStateOf("") }
     var remoteModelInput by remember { mutableStateOf("") }
+
+    var aiCoreChecked by remember { mutableStateOf(false) }
+    var aiCoreAvailable by remember { mutableStateOf(false) }
+    var aiCoreStatusMessage by remember { mutableStateOf("Noch nicht überprüft") }
+    var isCheckingAiCore by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -745,6 +785,7 @@ fun AddModelBottomSheet(
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Lokal") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Ollama") })
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("AICore") })
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -849,6 +890,96 @@ fun AddModelBottomSheet(
                         Icon(Icons.Default.Add, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Ollama Modell speichern", fontWeight = FontWeight.Bold)
+                    }
+                }
+                2 -> {
+                    Text(
+                        text = "Google's lokale KI Nano 4 Fast",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Prüfe, ob dein Gerät Gemini Nano über AICore bereitstellt.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            isCheckingAiCore = true
+                            aiCoreStatusMessage = "Überprüfe AICore Verfügbarkeit..."
+                            onCheckAiCore { available, msg ->
+                                isCheckingAiCore = false
+                                aiCoreChecked = true
+                                aiCoreAvailable = available
+                                aiCoreStatusMessage = msg
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text(if (isCheckingAiCore) "Prüfe..." else "Geräte-Status prüfen")
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (aiCoreChecked) {
+                            if (aiCoreAvailable) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = aiCoreStatusMessage,
+                            modifier = Modifier.padding(16.dp),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "Name: AICore",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "Beschreibung: Google's lokale KI Nano 4 Fast",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Fähigkeiten: 📁 Datei-Uploads & 👁️ Vision aktiv, 🧠 Thinking inaktiv",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    Button(
+                        onClick = {
+                            onSaveAiCoreModel()
+                        },
+                        enabled = aiCoreAvailable,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("AICore hinzufügen", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -981,6 +1112,8 @@ fun ModelLibraryScreenPreview() {
             currentModel = ModelInfo.Simulation,
             onRequestFileSelection = { _, _, _, _, _ -> },
             onSaveRemoteModel = { _, _, _, _, _, _, _ -> },
+            onCheckAiCore = { _ -> },
+            onSaveAiCoreModel = {},
             onDeleteModel = {},
             onUpdateModelMetadata = { _, _, _, _, _, _, _, _ -> },
             onSelectModel = {},

@@ -633,7 +633,8 @@ fun MessageBubble(
  * [onPrimaryContent] = true färbt die Chips für dunkle Bubble-Hintergründe (Nutzer).
  */
 /**
- * Kompakte Anhang-Anzeige (Foto-Thumbnails mit Klick-Zoom / Lightbox + Datei-Chips) in Chat-Bubbles.
+ * Kompakte Anhang-Anzeige (Foto-Thumbnails ohne Klick + anklickbare Datei-Chips) in Chat-Bubbles.
+ * Bilder sind bewusst nur Mini-Vorschau; Dateien öffnen den Originalinhalt per ACTION_VIEW.
  */
 @Composable
 fun MessageAttachmentRow(
@@ -641,7 +642,6 @@ fun MessageAttachmentRow(
     onPrimaryContent: Boolean = true
 ) {
     val context = LocalContext.current
-    var zoomedAttachment by remember { mutableStateOf<com.example.jarvis.model.Attachment?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val photos = attachments.filter { it.type == com.example.jarvis.model.AttachmentType.PHOTO }
@@ -666,7 +666,6 @@ fun MessageAttachmentRow(
                             modifier = Modifier
                                 .size(72.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { zoomedAttachment = photo }
                         ) {
                             androidx.compose.foundation.Image(
                                 bitmap = bitmap.asImageBitmap(),
@@ -676,7 +675,7 @@ fun MessageAttachmentRow(
                             )
                         }
                     } else {
-                        PhotoChip(photo, onPrimaryContent) { zoomedAttachment = photo }
+                        PhotoChip(photo, onPrimaryContent)
                     }
                 }
             }
@@ -690,7 +689,14 @@ fun MessageAttachmentRow(
             }
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = chipBg
+                color = chipBg,
+                modifier = Modifier.clickable {
+                    // Originaldatei in externem Viewer öffnen (FileProvider-URI + MIME-Typ)
+                    val file = com.example.jarvis.data.AttachmentStore.findAttachmentFile(context, attachment.fileName)
+                    if (file != null) {
+                        com.example.jarvis.util.FileUtil.openFileExternally(context, file, attachment.mimeType)
+                    }
+                }
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -716,42 +722,14 @@ fun MessageAttachmentRow(
         }
     }
 
-    // Full-screen Lightbox Dialog when photo is tapped
-    zoomedAttachment?.let { photo ->
-        val file = com.example.jarvis.data.AttachmentStore.findAttachmentFile(context, photo.fileName)
-        val bitmap = file?.absolutePath?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it) }.getOrNull() }
-        androidx.compose.ui.window.Dialog(onDismissRequest = { zoomedAttachment = null }) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.9f))
-                    .clickable { zoomedAttachment = null },
-                contentAlignment = Alignment.Center
-            ) {
-                if (bitmap != null) {
-                    androidx.compose.foundation.Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = photo.originalName,
-                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                    )
-                } else {
-                    Text("Bild konnte nicht geladen werden", color = Color.White)
-                }
-            }
-        }
-    }
 }
 
 @Composable
-fun PhotoChip(photo: com.example.jarvis.model.Attachment, onPrimaryContent: Boolean, onClick: () -> Unit) {
+fun PhotoChip(photo: com.example.jarvis.model.Attachment, onPrimaryContent: Boolean) {
     val chipBg = if (onPrimaryContent) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = chipBg,
-        modifier = Modifier.clickable(onClick = onClick)
+        color = chipBg
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),

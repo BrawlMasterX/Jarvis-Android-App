@@ -14,7 +14,8 @@ enum class ModelEngineState {
     LOADING,    // Gelber Punkt: Wird in den RAM/VRAM geladen
     LOADED,     // Grüner Punkt: Modell ist aktiv im RAM/VRAM geladen
     REMOTE,     // Blauer Punkt: Remote Server (Ollama)
-    SIMULATION  // Violetter/Grauer Punkt: Simulations-Modus
+    SIMULATION, // Violetter/Grauer Punkt: Simulations-Modus
+    AICORE      // Cyan Punkt: AICore System-Modell (immer bereit)
 }
 
 data class ModelStatusInfo(
@@ -144,6 +145,18 @@ sealed class ModelInfo {
                         addedDate = addedDate
                     )
                 }
+                "aicore" -> {
+                    AiCore(
+                        id = path,
+                        name = customName ?: "Google Nano Fast (AICore)",
+                        customName = customName,
+                        description = description ?: "On-device Gemini Nano via AICore (Samsung S25 & compatible)",
+                        supportsFileUploads = supportsFileUploads,
+                        supportsVision = supportsVision,
+                        supportsThinking = supportsThinking,
+                        addedDate = addedDate
+                    )
+                }
                 else -> null
             }
         }
@@ -192,6 +205,20 @@ sealed class ModelInfo {
                 .putString("meta_remote_model_$key", modelName)
                 .apply()
         }
+    }
+
+    data class AiCore(
+        override val id: String,
+        override val name: String = "AICore",
+        override val customName: String? = null,
+        override val description: String? = "Google's lokale KI Nano 4 Fast",
+        override val supportsFileUploads: Boolean = true,
+        override val supportsVision: Boolean = true,
+        override val supportsThinking: Boolean = false,
+        override val addedDate: Long = 0L
+    ) : ModelInfo() {
+        override val formattedSize: String = "AICore (System)"
+        override val typeKey: String = "aicore"
     }
 
     object Simulation : ModelInfo() {

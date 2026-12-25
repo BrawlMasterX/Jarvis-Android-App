@@ -42,6 +42,7 @@ import com.example.jarvis.ui.components.ChatDrawerContent
 import com.example.jarvis.ui.components.ChatMessageList
 import com.example.jarvis.ui.components.ChatTopBar
 import com.example.jarvis.ui.components.EditMessageDialog
+import com.example.jarvis.ui.components.InitialTitleSuggestionBubble
 import com.example.jarvis.ui.components.MessageInputBar
 import com.example.jarvis.ui.components.ModelSelectionSheet
 import com.example.jarvis.ui.components.SessionMoveFolderDialog
@@ -206,7 +207,16 @@ fun MainScreen(
         },
         onCreateNewChat = { chatViewModel.createNewChat() },
         onLoadSession = { session -> chatViewModel.loadSession(session) },
-        onRenameSession = { id, title -> sessionViewModel.renameSession(id, title) },
+        onRenameSession = { id, title ->
+            sessionViewModel.renameSession(id, title)
+            // UI-Bugfix: Wenn die umbenannte Session die AKTIVE ist, muss auch der
+            // ChatViewModel-State aktualisiert werden, damit der Titel in der
+            // TopBar sofort sichtbar ist (sonst bleibt der alte Name stehen).
+            if (uiState.activeSession?.id == id) {
+                chatViewModel.renameActiveSessionTitle(title)
+            }
+        },
+        onRenameActiveSessionTitle = { title -> chatViewModel.renameActiveSessionTitle(title) },
         onTogglePin = { id -> sessionViewModel.togglePin(id) },
         onMoveFolder = { id, folder -> sessionViewModel.moveToFolder(id, folder) },
         onDeleteSession = { id ->
@@ -228,7 +238,18 @@ fun MainScreen(
         onExtendTimer = { chatViewModel.extendModelTimer() },
         onUnloadModel = { chatViewModel.unloadModelNow() },
         onRefreshStatus = { chatViewModel.refreshModelStatus() },
-        getFolders = { sessionViewModel.getFolders() }
+        getFolders = { sessionViewModel.getFolders() },
+        onGenerateAiTitleForSession = { session, onLoading, onResult ->
+            sessionViewModel.generateTitleForSession(session, onLoading) { result ->
+                onResult(result)
+                sessionViewModel.refreshSessionList()
+            }
+        },
+        onGenerateTitleForActiveSession = {
+            chatViewModel.generateTitleForActiveSession {
+                sessionViewModel.refreshSessionList()
+            }
+        }
     )
 }
 
@@ -249,6 +270,7 @@ fun MainContent(
     onCreateNewChat: () -> Unit,
     onLoadSession: (ChatSession) -> Unit,
     onRenameSession: (String, String) -> Unit,
+    onRenameActiveSessionTitle: (String) -> Unit = {},
     onTogglePin: (String) -> Unit,
     onMoveFolder: (String, String) -> Unit,
     onDeleteSession: (String) -> Unit,
@@ -263,6 +285,8 @@ fun MainContent(
     onUnloadModel: () -> Unit = {},
     onRefreshStatus: () -> Unit = {},
     getFolders: () -> List<String>,
+    onGenerateAiTitleForSession: ((ChatSession, (Boolean) -> Unit, (Result<String>) -> Unit) -> Unit)? = null,
+    onGenerateTitleForActiveSession: (() -> Unit)? = null,
     drawerState: DrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -280,6 +304,8 @@ fun MainContent(
     var newTitleInput by remember { mutableStateOf("") }
     var newFolderInput by remember { mutableStateOf("") }
     var expandedFolders by remember { mutableStateOf(setOf<String>()) }
+    var isGeneratingRenameTitle by remember { mutableStateOf(false) }
+    var renameTitleError by remember { mutableStateOf<String?>(null) }
 
     // Auto-expand folder if active session is in it
     LaunchedEffect(uiState.activeSession?.id) {
@@ -339,7 +365,42 @@ fun MainContent(
                 sessionToRename?.let { onRenameSession(it.id, title) }
                 sessionToRename = null
             },
-            onDismiss = { sessionToRename = null }
+            onDismiss = {
+                sessionToRename = null
+                isGeneratingRenameTitle = false
+                renameTitleError = null
+            },
+            onGenerateAiTitle = onGenerateAiTitleForSession?.let { generate ->
+                {
+                    sessionToRename?.let { session ->
+                        isGeneratingRenameTitle = true
+                        renameTitleError = null
+                        generate(
+                            session,
+                            { loading -> isGeneratingRenameTitle = loading },
+                            { result ->
+                                result.onSuccess { generated ->
+                                    newTitleInput = generated
+                                    // Live-Update: Eintrag sofort persistieren, damit Drawer und
+                                    // TopBar sich aktualisieren ohne "Speichern" zu klicken.
+                                    // Die Reihenfolge der Sessionliste bleibt unverändert
+                                    // (updateSessionTitle setzt lastUpdated nicht).
+                                    sessionToRename?.let { session ->
+                                        onRenameSession(session.id, generated)
+                                        if (uiState.activeSession?.id == session.id) {
+                                            onRenameActiveSessionTitle(generated)
+                                        }
+                                    }
+                                }.onFailure { error ->
+                                    renameTitleError = error.message ?: "Titel konnte nicht generiert werden"
+                                }
+                            }
+                        )
+                    }
+                }
+            },
+            isGeneratingTitle = isGeneratingRenameTitle,
+            generationError = renameTitleError
         )
     }
 
@@ -422,7 +483,9 @@ fun MainContent(
                     onNewChat = onCreateNewChat,
                     onExtendTimer = onExtendTimer,
                     onUnloadModel = onUnloadModel,
-                    onRefreshStatus = onRefreshStatus
+                    onRefreshStatus = onRefreshStatus,
+                    onGenerateTitle = onGenerateTitleForActiveSession,
+                    isGeneratingTitle = uiState.isGeneratingTitle
                 )
             }
         ) { paddingValues ->
@@ -433,6 +496,24 @@ fun MainContent(
                     .background(MaterialTheme.colorScheme.background)
                     .imePadding()
             ) {
+                // Vorschlagsbubble zur KI-Titelgenerierung — sichtbar nur, solange der Titel
+                // noch der Roh-Titel aus der ersten Simulations-Modus-Nachricht ist.
+                val activeSession = uiState.activeSession
+                if (activeSession != null && activeSession.isInitialSimulationTitle && onGenerateTitleForActiveSession != null) {
+                    InitialTitleSuggestionBubble(
+                        isGenerating = uiState.isGeneratingTitle,
+                        onGenerateClick = onGenerateTitleForActiveSession
+                    )
+                }
+                if (uiState.titleGenerationError != null) {
+                    Text(
+                        text = uiState.titleGenerationError,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+
                 // Chat message list container
                 ChatMessageList(
                     modifier = Modifier.weight(1f),
@@ -505,8 +586,8 @@ fun MainScreenPreview() {
                 isLoading = false
             ),
             sessions = listOf(
-                ChatSession(id = "1", title = "Wichtiger Chat", isPinned = true),
-                ChatSession(id = "2", title = "Projekt Jarvis", folder = "Arbeit")
+                ChatSession(id = "1", initialTitle = "Wichtiger Chat", isPinned = true),
+                ChatSession(id = "2", initialTitle = "Projekt Jarvis", folder = "Arbeit")
             ),
             currentModel = ModelInfo.Simulation,
             availableModels = listOf(
