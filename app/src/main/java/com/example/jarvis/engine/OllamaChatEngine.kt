@@ -21,6 +21,13 @@ import java.net.URI
 import java.net.URL
 import java.net.UnknownHostException
 
+data class OllamaLoadedModelDetails(
+    val name: String,
+    val model: String,
+    val expiresAt: String?,
+    val remainingSeconds: Int
+)
+
 /**
  * ChatEngine-Implementierung für Ollama und alle OpenAI-kompatiblen Server/Gateways.
  *
@@ -639,6 +646,14 @@ class OllamaChatEngine(
      * Entspricht "ollama ps": Fragt ab, welche Modelle aktuell im VRAM/RAM des Ollama-Servers geladen sind.
      */
     suspend fun checkLoadedModels(): List<String> = withContext(Dispatchers.IO) {
+        val details = getLoadedModelsDetails()
+        details.map { it.name }
+    }
+
+    /**
+     * Detaillierte Abfrage der geladenen Modelle via Ollama GET /api/ps inklusive expires_at Timestamp.
+     */
+    suspend fun getLoadedModelsDetails(): List<OllamaLoadedModelDetails> = withContext(Dispatchers.IO) {
         val cleanBase = getCleanBaseUrl()
         try {
             val url = URL("$cleanBase/api/ps")
@@ -655,20 +670,89 @@ class OllamaChatEngine(
                 val responseText = connection.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(responseText)
                 val modelsArray = json.optJSONArray("models")
-                val loadedNames = mutableListOf<String>()
+                val loadedList = mutableListOf<OllamaLoadedModelDetails>()
                 if (modelsArray != null) {
                     for (i in 0 until modelsArray.length()) {
-                        val m = modelsArray.optJSONObject(i)
-                        val name = m?.optString("name") ?: m?.optString("model")
-                        if (!name.isNullOrBlank()) loadedNames.add(name)
+                        val m = modelsArray.optJSONObject(i) ?: continue
+                        val name = m.optString("name").ifBlank { m.optString("model") }
+                        val model = m.optString("model").ifBlank { name }
+                        val expiresAt = if (m.has("expires_at") && !m.isNull("expires_at")) m.optString("expires_at") else null
+                        val remSec = parseExpiresAtToRemainingSeconds(expiresAt) ?: -1
+                        if (name.isNotBlank()) {
+                            loadedList.add(OllamaLoadedModelDetails(name, model, expiresAt, remSec))
+                        }
                     }
                 }
-                return@withContext loadedNames
+                return@withContext loadedList
             }
         } catch (e: Exception) {
             Log.w(TAG, "Fehler bei GET /api/ps Abfrage: ${e.message}")
         }
         emptyList()
+    }
+
+    /**
+     * Lädt ein Ollama-Modell über POST /api/generate mit leerem Prompt und keep_alive vorab in den VRAM/RAM.
+     */
+    suspend fun preloadModel(targetModel: String? = null, keepAlive: String = "5m"): Boolean = withContext(Dispatchers.IO) {
+        val modelToPreload = targetModel ?: this@OllamaChatEngine.modelName
+        if (modelToPreload.isNullOrBlank()) return@withContext false
+        val cleanBase = getCleanBaseUrl()
+        try {
+            val url = URL("$cleanBase/api/generate")
+            val payload = JSONObject().apply {
+                put("model", modelToPreload)
+                put("prompt", "")
+                put("keep_alive", keepAlive)
+                put("stream", false)
+            }
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10000
+                readTimeout = 30000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("User-Agent", "JarvisAndroid/1.0")
+                if (!apiKey.isNullOrBlank()) {
+                    setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+                }
+            }
+            connection.outputStream.use { os ->
+                os.write(payload.toString().toByteArray(Charsets.UTF_8))
+            }
+            val code = connection.responseCode
+            Log.d(TAG, "Ollama preload model '$modelToPreload' response: $code")
+            return@withContext code in 200..299
+        } catch (e: Exception) {
+            Log.e(TAG, "Fehler beim Vorladen des Ollama-Modells '$modelToPreload'", e)
+            return@withContext false
+        }
+    }
+
+    fun isModelMatch(target: String, loadedName: String): Boolean {
+        val t = target.trim().lowercase()
+        val l = loadedName.trim().lowercase()
+        if (t == l) return true
+        if ("$t:latest" == l) return true
+        if (t == "$l:latest") return true
+        if (t.substringBefore(":") == l.substringBefore(":")) return true
+        return false
+    }
+
+    private fun parseExpiresAtToRemainingSeconds(expiresAtStr: String?): Int? {
+        if (expiresAtStr.isNullOrBlank()) return null
+        try {
+            val instant = try {
+                java.time.Instant.parse(expiresAtStr)
+            } catch (_: Exception) {
+                java.time.OffsetDateTime.parse(expiresAtStr).toInstant()
+            }
+            val diffMs = instant.toEpochMilli() - System.currentTimeMillis()
+            return maxOf(0L, diffMs / 1000L).toInt()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse expires_at '$expiresAtStr'", e)
+            return null
+        }
     }
 
     companion object {

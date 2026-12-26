@@ -64,6 +64,7 @@ class ModelManager(private val context: Context) {
     private val managerScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var inactivityJob: Job? = null
     private var countdownJob: Job? = null
+    private var ollamaPollingJob: Job? = null
     @Volatile
     var userManuallyUnloaded: Boolean = false
         private set
@@ -427,12 +428,12 @@ class ModelManager(private val context: Context) {
                 localModelPath = path
                 chatEngine = createEngineForModel(modelInfo)
                 _currentModel.value = modelInfo
-                isEngineLoaded = true
+                isEngineLoaded = modelInfo.isRemote || modelInfo.isSimulation
 
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 prefs.edit().putString(KEY_LAST_MODEL_PATH, path).apply()
 
-                resetInactivityTimer()
+                startStatusTrackingForCurrentModel()
                 Log.d(TAG, "Switched to model: ${modelInfo.displayName} (Remote: ${modelInfo.isRemote})")
             } else {
                 Log.e(TAG, "Model info not found: $path")
@@ -445,6 +446,7 @@ class ModelManager(private val context: Context) {
             localModelPath = null
             _currentModel.value = ModelInfo.Simulation
             isEngineLoaded = true
+            startStatusTrackingForCurrentModel()
         } finally {
             _isLoading.value = false
         }
@@ -462,7 +464,7 @@ class ModelManager(private val context: Context) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit().remove(KEY_LAST_MODEL_PATH).apply()
 
-            resetInactivityTimer()
+            startStatusTrackingForCurrentModel()
             Log.d(TAG, "Switched to Simulation mode")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to switch to simulation mode", e)
@@ -471,10 +473,15 @@ class ModelManager(private val context: Context) {
         }
     }
 
-    suspend fun refreshLiveModelStatus() = withContext(Dispatchers.IO) {
+    private fun startStatusTrackingForCurrentModel() {
+        inactivityJob?.cancel()
+        countdownJob?.cancel()
+        ollamaPollingJob?.cancel()
+
         val current = _currentModel.value
-        when {
-            current is ModelInfo.AiCore -> {
+
+        when (current) {
+            is ModelInfo.AiCore -> {
                 _modelStatus.value = ModelStatusInfo(
                     state = ModelEngineState.AICORE,
                     modelName = current.displayName,
@@ -482,7 +489,7 @@ class ModelManager(private val context: Context) {
                     systemMemoryInfo = getSystemMemoryUsageInfo()
                 )
             }
-            current.isSimulation -> {
+            is ModelInfo.Simulation -> {
                 _modelStatus.value = ModelStatusInfo(
                     state = ModelEngineState.SIMULATION,
                     modelName = "Simulations-Modus",
@@ -490,19 +497,95 @@ class ModelManager(private val context: Context) {
                     systemMemoryInfo = getSystemMemoryUsageInfo()
                 )
             }
-            current.isRemote -> {
-                val engine = chatEngine
-                val loadedModels = if (engine is OllamaChatEngine) engine.checkLoadedModels() else emptyList()
-                val isLoadedOnServer = loadedModels.isNotEmpty()
+            is ModelInfo.Ollama -> {
+                startOllamaPolling(current)
+            }
+            is ModelInfo.Local -> {
+                if (isEngineLoaded) {
+                    resetInactivityTimer(300)
+                } else {
+                    _modelStatus.value = ModelStatusInfo(
+                        state = ModelEngineState.UNLOADED,
+                        modelName = current.displayName,
+                        remainingSeconds = 0,
+                        systemMemoryInfo = getSystemMemoryUsageInfo()
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startOllamaPolling(model: ModelInfo.Ollama) {
+        ollamaPollingJob?.cancel()
+        ollamaPollingJob = managerScope.launch {
+            while (isActive) {
+                refreshOllamaStatus(model)
+                delay(5000L)
+            }
+        }
+    }
+
+    private suspend fun refreshOllamaStatus(model: ModelInfo.Ollama) {
+        val engine = chatEngine as? OllamaChatEngine
+        if (engine == null) {
+            _modelStatus.value = ModelStatusInfo(
+                state = ModelEngineState.UNLOADED,
+                modelName = model.displayName,
+                remainingSeconds = -1,
+                isRemote = true,
+                systemMemoryInfo = "Ollama PS: Server nicht erreichbar"
+            )
+            return
+        }
+        val targetName = model.modelName ?: model.name
+        val loadedDetails = engine.getLoadedModelsDetails()
+        val matched = loadedDetails.firstOrNull {
+            engine.isModelMatch(targetName, it.name) || engine.isModelMatch(targetName, it.model)
+        }
+
+        if (matched != null) {
+            val remSec = matched.remainingSeconds
+            _modelStatus.value = ModelStatusInfo(
+                state = ModelEngineState.LOADED,
+                modelName = model.displayName,
+                remainingSeconds = remSec,
+                isRemote = true,
+                systemMemoryInfo = "Ollama PS: Modell aktiv im VRAM/RAM (${matched.name})"
+            )
+        } else {
+            _modelStatus.value = ModelStatusInfo(
+                state = ModelEngineState.UNLOADED,
+                modelName = model.displayName,
+                remainingSeconds = -1,
+                isRemote = true,
+                systemMemoryInfo = "Ollama PS: Modell im Standby (nicht geladen)"
+            )
+        }
+    }
+
+    suspend fun refreshLiveModelStatus() = withContext(Dispatchers.IO) {
+        val current = _currentModel.value
+        when (current) {
+            is ModelInfo.AiCore -> {
                 _modelStatus.value = ModelStatusInfo(
-                    state = if (isLoadedOnServer) ModelEngineState.LOADED else ModelEngineState.UNLOADED,
+                    state = ModelEngineState.AICORE,
                     modelName = current.displayName,
                     remainingSeconds = -1,
-                    isRemote = true,
-                    systemMemoryInfo = if (isLoadedOnServer) "Ollama PS: Modell aktiv im Server-RAM/VRAM" else "Ollama PS: Modell im Standby"
+                    systemMemoryInfo = getSystemMemoryUsageInfo()
                 )
             }
-            else -> {
+            is ModelInfo.Simulation -> {
+                _modelStatus.value = ModelStatusInfo(
+                    state = ModelEngineState.SIMULATION,
+                    modelName = "Simulations-Modus",
+                    remainingSeconds = -1,
+                    systemMemoryInfo = getSystemMemoryUsageInfo()
+                )
+            }
+            is ModelInfo.Ollama -> {
+                refreshOllamaStatus(current)
+            }
+            is ModelInfo.Local -> {
                 val currentRemaining = if (isEngineLoaded && unloadTargetTimeMs > 0) {
                     maxOf(0L, (unloadTargetTimeMs - System.currentTimeMillis()) / 1000L).toInt()
                 } else if (isEngineLoaded) 300 else 0
@@ -581,14 +664,8 @@ class ModelManager(private val context: Context) {
             return
         }
 
-        if (current.isRemote) {
-            _modelStatus.value = ModelStatusInfo(
-                state = ModelEngineState.REMOTE,
-                modelName = current.displayName,
-                remainingSeconds = -1,
-                isRemote = true,
-                systemMemoryInfo = getSystemMemoryUsageInfo()
-            )
+        if (current is ModelInfo.Ollama) {
+            startOllamaPolling(current)
             return
         }
 
@@ -649,6 +726,7 @@ class ModelManager(private val context: Context) {
     private fun unloadModel() {
         inactivityJob?.cancel()
         countdownJob?.cancel()
+        ollamaPollingJob?.cancel()
         unloadTargetTimeMs = 0L
 
         if (!_currentModel.value.isRemote && !_currentModel.value.isSimulation) {
@@ -668,40 +746,64 @@ class ModelManager(private val context: Context) {
 
     fun preloadModel() {
         val current = _currentModel.value
-        if (current is ModelInfo.AiCore) {
-            _modelStatus.value = ModelStatusInfo(
-                state = ModelEngineState.AICORE,
-                modelName = current.displayName,
-                remainingSeconds = -1,
-                systemMemoryInfo = getSystemMemoryUsageInfo()
-            )
-            return
-        }
-        if (!current.isSimulation && !current.isRemote) {
-            userManuallyUnloaded = false
-            managerScope.launch(Dispatchers.IO) {
+        when (current) {
+            is ModelInfo.AiCore -> {
                 _modelStatus.value = ModelStatusInfo(
-                    state = ModelEngineState.LOADING,
+                    state = ModelEngineState.AICORE,
                     modelName = current.displayName,
                     remainingSeconds = -1,
                     systemMemoryInfo = getSystemMemoryUsageInfo()
                 )
-                try {
-                    ensureEngineLoaded()
-                    resetInactivityTimer(300)
-                    Log.d(TAG, "Modell beim Start vorab geladen (5 Min RAM-Timer aktiv): ${current.displayName}")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Fehler beim Vorab-Laden des Modells", e)
+            }
+            is ModelInfo.Ollama -> {
+                userManuallyUnloaded = false
+                managerScope.launch(Dispatchers.IO) {
                     _modelStatus.value = ModelStatusInfo(
-                        state = ModelEngineState.UNLOADED,
+                        state = ModelEngineState.LOADING,
                         modelName = current.displayName,
-                        remainingSeconds = 0,
-                        systemMemoryInfo = getSystemMemoryUsageInfo()
+                        remainingSeconds = -1,
+                        isRemote = true,
+                        systemMemoryInfo = "Ollama API: Vorladen wird angefordert (5 Min)..."
                     )
+                    val engine = chatEngine as? OllamaChatEngine
+                    val success = engine?.preloadModel(current.modelName, keepAlive = "5m") ?: false
+                    Log.d(TAG, "Ollama preload result: $success")
+                    refreshOllamaStatus(current)
+                    startOllamaPolling(current)
                 }
             }
-        } else {
-            resetInactivityTimer(300)
+            is ModelInfo.Local -> {
+                userManuallyUnloaded = false
+                managerScope.launch(Dispatchers.IO) {
+                    _modelStatus.value = ModelStatusInfo(
+                        state = ModelEngineState.LOADING,
+                        modelName = current.displayName,
+                        remainingSeconds = -1,
+                        systemMemoryInfo = getSystemMemoryUsageInfo()
+                    )
+                    try {
+                        ensureEngineLoaded()
+                        resetInactivityTimer(300)
+                        Log.d(TAG, "Modell beim Start vorab geladen (5 Min RAM-Timer aktiv): ${current.displayName}")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Fehler beim Vorab-Laden des Modells", e)
+                        _modelStatus.value = ModelStatusInfo(
+                            state = ModelEngineState.UNLOADED,
+                            modelName = current.displayName,
+                            remainingSeconds = 0,
+                            systemMemoryInfo = getSystemMemoryUsageInfo()
+                        )
+                    }
+                }
+            }
+            is ModelInfo.Simulation -> {
+                _modelStatus.value = ModelStatusInfo(
+                    state = ModelEngineState.SIMULATION,
+                    modelName = "Simulations-Modus",
+                    remainingSeconds = -1,
+                    systemMemoryInfo = getSystemMemoryUsageInfo()
+                )
+            }
         }
     }
 
@@ -750,8 +852,9 @@ class ModelManager(private val context: Context) {
             if (modelInfo != null) {
                 localModelPath = path
                 _currentModel.value = modelInfo
+                chatEngine = createEngineForModel(modelInfo)
                 isEngineLoaded = false
-                // Direkt beim App-Start in den RAM vorab laden!
+                startStatusTrackingForCurrentModel()
                 preloadModel()
                 return
             }
@@ -760,6 +863,7 @@ class ModelManager(private val context: Context) {
         chatEngine = SimulatedChatEngine()
         _currentModel.value = ModelInfo.Simulation
         isEngineLoaded = true
+        startStatusTrackingForCurrentModel()
         Log.d(TAG, "No valid model path loaded, using SimulatedChatEngine")
     }
     

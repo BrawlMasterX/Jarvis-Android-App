@@ -216,6 +216,7 @@ fun MainScreen(
         onExtendTimer = { chatViewModel.extendModelTimer() },
         onUnloadModel = { chatViewModel.unloadModelNow() },
         onRefreshStatus = { chatViewModel.refreshModelStatus() },
+        onPreloadModel = { chatViewModel.preloadModel() },
         getFolders = { sessionViewModel.getFolders() },
         onGenerateAiTitleForSession = { session, onLoading, onResult ->
             sessionViewModel.generateTitleForSession(session, onLoading) { result ->
@@ -260,6 +261,7 @@ fun MainContent(
     onExtendTimer: () -> Unit = {},
     onUnloadModel: () -> Unit = {},
     onRefreshStatus: () -> Unit = {},
+    onPreloadModel: () -> Unit = {},
     getFolders: () -> List<String>,
     onGenerateAiTitleForSession: ((ChatSession, (Boolean) -> Unit, (Result<String>) -> Unit) -> Unit)? = null,
     onGenerateTitleForActiveSession: (() -> Unit)? = null,
@@ -503,6 +505,7 @@ fun MainContent(
                     onExtendTimer = onExtendTimer,
                     onUnloadModel = onUnloadModel,
                     onRefreshStatus = onRefreshStatus,
+                    onPreloadModel = onPreloadModel,
                     onGenerateTitle = onGenerateTitleForActiveSession,
                     isGeneratingTitle = uiState.isGeneratingTitle
                 )

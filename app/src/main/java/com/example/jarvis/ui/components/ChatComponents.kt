@@ -39,7 +39,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -168,11 +170,63 @@ fun parseMarkdownBlocks(rawText: String): List<MarkdownBlock> {
     return blocks
 }
 
+/**
+ * Inline-Markdown-Parser: rendert **fett**, *kursiv*, `code`, ~~durchgestrichen~~
+ * und [Links](https://…) als AnnotatedString.
+ */
+@Composable
 fun buildInlineMarkdownAnnotatedString(text: String): AnnotatedString {
+    val codeBackground = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    val linkColor = MaterialTheme.colorScheme.primary
+    // Reihenfolge im Alternations-Muster ist wichtig: erst ** fett **, dann * kursiv*,
+    // sonst würde das einzelne * von ** fälschlich als Kursiv-Marker interpretiert.
     return buildAnnotatedString {
-        append(text)
+        val pattern = InlineMarkdownPattern
+        var last = 0
+        for (match in pattern.findAll(text)) {
+            if (match.range.first > last) {
+                append(text.substring(last, match.range.first))
+            }
+            val groups = match.groupValues
+            when {
+                groups[1].isNotEmpty() -> { // **fett**
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(groups[1]) }
+                }
+                groups[2].isNotEmpty() -> { // ~~durchgestrichen~~
+                    withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(groups[2]) }
+                }
+                groups[3].isNotEmpty() -> { // `code`
+                    withStyle(
+                        SpanStyle(
+                            fontFamily = FontFamily.Monospace,
+                            background = codeBackground
+                        )
+                    ) { append(groups[3]) }
+                }
+                groups[4].isNotEmpty() -> { // *kursiv*
+                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(groups[4]) }
+                }
+                else -> { // [Text](link)
+                    val label = groups[5]
+                    val url = groups[6]
+                    pushStringAnnotation(tag = "URL", annotation = url)
+                    withStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)) {
+                        append(label)
+                    }
+                    pop()
+                }
+            }
+            last = match.range.last + 1
+        }
+        if (last < text.length) {
+            append(text.substring(last))
+        }
     }
 }
+
+private val InlineMarkdownPattern = Regex(
+    """\*\*(?=\S)(.+?)(?<=\S)\*\*|~~(?=\S)(.+?)(?<=\S)~~|`([^`\n]+)`|\*([^*\n]+)\*|\[([^\]]+)\]\((https?://[^\s)]+)\)"""
+)
 
 @Composable
 fun CodeBlockView(language: String, code: String) {

@@ -82,6 +82,10 @@ class ChatViewModel @Inject constructor(
         modelManager.unloadModelManually()
     }
 
+    fun preloadModel() {
+        modelManager.preloadModel()
+    }
+
     fun refreshModelStatus() {
         viewModelScope.launch {
             modelManager.refreshLiveModelStatus()

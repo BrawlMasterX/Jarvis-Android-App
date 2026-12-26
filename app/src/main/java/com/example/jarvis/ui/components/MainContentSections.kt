@@ -293,18 +293,24 @@ fun ChatTopBar(
     onExtendTimer: () -> Unit = {},
     onUnloadModel: () -> Unit = {},
     onRefreshStatus: () -> Unit = {},
+    onPreloadModel: () -> Unit = {},
     onGenerateTitle: (() -> Unit)? = null,
     isGeneratingTitle: Boolean = false
 ) {
     var showStatusDialog by remember { mutableStateOf(false) }
+
+    val hideStatusDot = currentModel is ModelInfo.AiCore ||
+                        currentModel.isSimulation ||
+                        modelStatus.state == ModelEngineState.AICORE ||
+                        modelStatus.state == ModelEngineState.SIMULATION
 
     val statusDotColor = when (modelStatus.state) {
         ModelEngineState.LOADED -> Color(0xFF4CAF50)
         ModelEngineState.LOADING -> Color(0xFFFFC107)
         ModelEngineState.REMOTE -> Color(0xFF2196F3)
         ModelEngineState.UNLOADED -> Color(0xFF9E9E9E)
-        ModelEngineState.SIMULATION -> Color(0xFF9C27B0)
-        ModelEngineState.AICORE -> Color(0xFF00BCD4)
+        ModelEngineState.SIMULATION -> Color.Unspecified
+        ModelEngineState.AICORE -> Color.Unspecified
     }
 
     val displayName = if (currentModel.isSimulation) "Simulations-Modus" else "KI: ${currentModel.displayName}"
@@ -346,27 +352,51 @@ fun ChatTopBar(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(statusDotColor)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        if (!hideStatusDot) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(statusDotColor)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
                         Text(
                             text = displayName,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        if (modelStatus.state == ModelEngineState.LOADED && remainingFormatted.isNotBlank()) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "($remainingFormatted)",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        if (!hideStatusDot) {
+                            when {
+                                modelStatus.state == ModelEngineState.LOADING -> {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "(Wird geladen...)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                modelStatus.state == ModelEngineState.UNLOADED -> {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "(Nicht geladen)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                modelStatus.state == ModelEngineState.LOADED && remainingFormatted.isNotBlank() -> {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "($remainingFormatted)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                         Spacer(modifier = Modifier.width(2.dp))
                         Icon(
@@ -430,13 +460,15 @@ fun ChatTopBar(
             onDismissRequest = { showStatusDialog = false },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(statusDotColor)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    if (!hideStatusDot) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(statusDotColor)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
                     Text(
                         text = "Modell- & Speicherstatus",
                         fontSize = 18.sp,
@@ -452,13 +484,14 @@ fun ChatTopBar(
                         fontSize = 14.sp
                     )
 
-                    val statusText = when (modelStatus.state) {
-                        ModelEngineState.LOADED -> "Aktiv im RAM/VRAM geladen (Bereit)"
-                        ModelEngineState.LOADING -> "Wird in den Speicher geladen..."
-                        ModelEngineState.REMOTE -> "Remote-Server verbunden (Ollama / PC)"
-                        ModelEngineState.UNLOADED -> "Nicht im RAM (wird bei nächster Nachricht automatisch geladen)"
-                        ModelEngineState.SIMULATION -> "Simulations-Modus aktiv"
-                        ModelEngineState.AICORE -> "AICore (On-Device System-Modell bereit)"
+                    val statusText = when {
+                        currentModel is ModelInfo.AiCore || modelStatus.state == ModelEngineState.AICORE -> "AICore (On-Device System-Modell bereit)"
+                        currentModel.isSimulation || modelStatus.state == ModelEngineState.SIMULATION -> "Simulations-Modus aktiv"
+                        modelStatus.state == ModelEngineState.LOADED -> "Aktiv im RAM/VRAM geladen (Bereit)"
+                        modelStatus.state == ModelEngineState.LOADING -> "Wird in den Speicher geladen..."
+                        modelStatus.state == ModelEngineState.UNLOADED && currentModel.isRemote -> "Ollama Modell im Standby (nicht geladen)"
+                        modelStatus.state == ModelEngineState.UNLOADED -> "Nicht im RAM (wird bei Bedarf geladen)"
+                        else -> "Standby"
                     }
                     Text(text = statusText, fontSize = 13.sp)
 
@@ -470,7 +503,7 @@ fun ChatTopBar(
                         )
                     }
 
-                    if (modelStatus.state == ModelEngineState.LOADED && remainingFormatted.isNotBlank()) {
+                    if (!hideStatusDot && modelStatus.state == ModelEngineState.LOADED && remainingFormatted.isNotBlank()) {
                         Text(
                             text = "Inaktivitäts-Timer: Auto-Unload in $remainingFormatted Min",
                             fontSize = 13.sp,
@@ -490,17 +523,34 @@ fun ChatTopBar(
             },
             dismissButton = {
                 Row {
-                    if (modelStatus.state == ModelEngineState.LOADED) {
-                        TextButton(onClick = {
-                            onExtendTimer()
-                        }) {
-                            Text("+5 Min")
-                        }
-                        TextButton(onClick = {
-                            onUnloadModel()
-                            showStatusDialog = false
-                        }) {
-                            Text("RAM leeren")
+                    if (!hideStatusDot) {
+                        if (modelStatus.state == ModelEngineState.UNLOADED) {
+                            TextButton(onClick = {
+                                onPreloadModel()
+                                showStatusDialog = false
+                            }) {
+                                Text("Modell vorladen")
+                            }
+                        } else if (modelStatus.state == ModelEngineState.LOADED) {
+                            if (currentModel.isRemote) {
+                                TextButton(onClick = {
+                                    onPreloadModel()
+                                }) {
+                                    Text("Vorladen (5 Min)")
+                                }
+                            } else {
+                                TextButton(onClick = {
+                                    onExtendTimer()
+                                }) {
+                                    Text("+5 Min")
+                                }
+                                TextButton(onClick = {
+                                    onUnloadModel()
+                                    showStatusDialog = false
+                                }) {
+                                    Text("RAM leeren")
+                                }
+                            }
                         }
                     }
                     TextButton(onClick = { showStatusDialog = false }) {
