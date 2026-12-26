@@ -4,10 +4,17 @@
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Android 16/17 "Local Network Protection": Ab targetSdk 37 sind TCP-Verbindungen
          ins lokale Netz (z.B. Ollama-Server unter 192.168.x.x) nur mit dieser
          Runtime-Permission möglich, sonst scheitern sie mit Timeout. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <application
         android:name=".JarvisApplication"

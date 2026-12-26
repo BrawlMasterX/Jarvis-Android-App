@@ -78,6 +78,10 @@ dependencies {
 
     // ML Kit GenAI Prompt API for AICore / Gemini Nano
     implementation("com.google.mlkit:genai-prompt:1.0.0")
+    // Vosk: komplett offline laufende Sprach-zu-Text-Engine (CPU, ohne AICore/GMS) —
+    // funktioniert auf JEDEM Gerät. Deutsch-/Englisch-Modelle werden vom Nutzer in
+    // den Einstellungen verwaltet (Download/Deinstallation), siehe VoskModelProvider.
+    implementation("com.alphacephei:vosk-android:0.3.75")
     // ML Kit Text Recognition (on-device, gebündelt) für OCR von Fotos/PDFs an Text-Modellen
     implementation("com.google.mlkit:text-recognition:16.0.1")
     // PdfBox-Android: echte Textextraktion aus Text-PDFs (ganzes Dokument, keine Seitenlimits)

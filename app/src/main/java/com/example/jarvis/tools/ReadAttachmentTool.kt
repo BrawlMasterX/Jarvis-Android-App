@@ -65,7 +65,7 @@ class ReadAttachmentTool : Tool {
             else -> {
                 val file = matches.first()
                 val display = file.name.substringAfterLast('_', file.name)
-                val text = AttachmentStore.readTextFromFile(file, maxChars = MAX_CONTENT_CHARS)
+                val text = AttachmentStore.readTextFromFile(appContext, file, maxChars = MAX_CONTENT_CHARS)
                 if (text != null) {
                     "[📄 Inhalt von \"$display\" (${file.length()} Bytes)]:\n$text"
                 } else {

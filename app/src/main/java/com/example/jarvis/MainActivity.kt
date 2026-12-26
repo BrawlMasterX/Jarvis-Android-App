@@ -203,8 +203,8 @@ fun MainScreen(
         onDeleteMessage = { message ->
             chatViewModel.deleteMessage(message.id) { sessionViewModel.refreshSessionList() }
         },
-        onEditMessage = { message, newText ->
-            chatViewModel.editUserMessage(message.id, newText) { sessionViewModel.refreshSessionList() }
+        onEditMessage = { message, newText, newAttachments ->
+            chatViewModel.editUserMessage(message.id, newText, newAttachments) { sessionViewModel.refreshSessionList() }
         },
         onRegenerateMessage = { message ->
             chatViewModel.regenerateAiResponse(message.id) { sessionViewModel.refreshSessionList() }
@@ -251,7 +251,7 @@ fun MainContent(
     onMoveFolder: (String, String) -> Unit,
     onDeleteSession: (String) -> Unit,
     onDeleteMessage: (ChatMessage) -> Unit = {},
-    onEditMessage: (ChatMessage, String) -> Unit = { _, _ -> },
+    onEditMessage: (ChatMessage, String, List<Attachment>) -> Unit = { _, _, _ -> },
     onRegenerateMessage: (ChatMessage) -> Unit = {},
     onSwitchToSimulation: () -> Unit,
     onSwitchModel: (String) -> Unit,
@@ -390,12 +390,16 @@ fun MainContent(
     if (messageToEdit != null) {
         EditMessageDialog(
             initialText = messageToEdit!!.text,
+            initialAttachments = messageToEdit!!.attachments,
             onDismiss = { messageToEdit = null },
-            onConfirm = { newText ->
+            onConfirm = { newText, newAttachments ->
                 messageToEdit?.let { msg ->
-                    onEditMessage(msg, newText)
+                    onEditMessage(msg, newText, newAttachments)
                 }
                 messageToEdit = null
+            },
+            onAddAttachment = {
+                onAttachmentSourceRequest?.invoke(AttachmentSource.FILE)
             }
         )
     }

@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.widget.Toast
+import com.example.jarvis.audio.AudioFileTranscriber
 import com.example.jarvis.model.Attachment
 import com.example.jarvis.model.AttachmentType
 import com.example.jarvis.util.FileUtil
@@ -29,26 +30,22 @@ object AttachmentStore {
     /** längste Bildkante der gespeicherten Thumbnail-Vorschau. */
     private const val THUMBNAIL_MAX_DIMENSION = 512
 
-    /** JPEG-Qualität nach Kompression. */
-    private const val JPEG_QUALITY = 75
-
-    /** Maximale Länge des persistierten Text-Extrakts (Zeichen). */
-    private const val MAX_EXTRACTED_TEXT_CHARS = 2000
+    /** Maximale Länge des extrahierten Textes einer Datei, die an den Prompt übergeben wird. */
+    private const val MAX_EXTRACTED_TEXT_CHARS = 12000
 
     private val TEXT_EXTENSIONS = setOf(
-        "txt", "md", "csv", "tsv", "json", "xml", "log", "kt", "kts", "java",
-        "py", "js", "ts", "html", "css", "yml", "yaml", "toml", "properties", "sql"
+        "txt", "md", "csv", "json", "xml", "html", "htm", "kt", "java", "py", "js", "ts",
+        "c", "cpp", "h", "hpp", "sh", "bat", "sql", "yaml", "yml", "ini", "properties",
+        "log", "gradle", "json5", "toml", "rs", "go", "rb", "php", "swift"
     )
 
     private val AUDIO_EXTENSIONS = setOf("mp3", "wav", "m4a", "aac", "ogg", "flac", "wma", "opus")
 
-    private val KNOWN_BINARY_EXTENSIONS = setOf(
-        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif",
-        "mp3", "wav", "m4a", "aac", "ogg", "flac", "wma", "opus", "mp4", "avi", "mkv", "mov", "webm",
-        "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "apk", "jar", "class",
-        "exe", "dll", "so", "dylib", "bin", "iso", "dmg", "db", "sqlite", "dat",
-        "doc", "xls", "ppt"
-    )
+    fun isAudioAttachment(att: Attachment): Boolean {
+        val ext = att.originalName.substringAfterLast('.', "").lowercase()
+        val mime = att.mimeType?.lowercase() ?: ""
+        return ext in AUDIO_EXTENSIONS || mime.startsWith("audio/")
+    }
 
     fun attachmentsDir(context: Context, sessionId: String): File =
         File(context.filesDir, "attachments/$sessionId").apply { mkdirs() }
@@ -57,34 +54,34 @@ object AttachmentStore {
         File(attachmentsDir(context, sessionId), fileName)
 
     fun findAttachmentFile(context: Context, fileName: String): File? {
-        try {
-            val root = File(context.filesDir, "attachments")
-            if (!root.exists()) return null
-            root.listFiles()?.forEach { sessionDir ->
-                if (sessionDir.isDirectory) {
-                    val candidate = File(sessionDir, fileName)
-                    if (candidate.exists()) return candidate
-                }
+        val root = File(context.filesDir, "attachments")
+        if (!root.exists()) return null
+        root.walkTopDown().forEach { file ->
+            if (file.isFile && file.name == fileName) {
+                return file
             }
-        } catch (_: Exception) {}
+        }
         return null
     }
 
     /**
-     * Liest den Textinhalt einer Datei im Anhang-Ordner.
-     * Erkennt Binärdateien (Bilder, Archive, Ausführbare Dateien) und gibt für diese `null` zurück,
+     * Liest den Text aus einer Datei für das LLM,
      * damit der Aufrufer (z. B. ReadAttachmentTool) keine rohen Binär-Bytes in das LLM einspeist.
      */
-    fun readText(context: Context, sessionId: String, fileName: String, maxChars: Int = MAX_EXTRACTED_TEXT_CHARS): String? {
-        val file = attachmentFile(context, sessionId, fileName)
-        return readTextFromFile(file, maxChars)
+    fun promptTextFor(context: Context, attachment: Attachment, maxChars: Int): String? {
+        attachment.extractedText?.takeIf { it.isNotBlank() }?.let { return it.take(maxChars) }
+        val file = findAttachmentFile(context, attachment.fileName)?.takeIf { it.exists() } ?: return null
+        return readTextFromFile(context, file, maxChars)
     }
 
+    fun readTextFromFile(file: File, maxChars: Int = MAX_EXTRACTED_TEXT_CHARS): String? =
+        readTextFromFile(null, file, maxChars)
+
     /**
-     * Extrahiert Text aus einer Datei (PDF, Office, Plaintext, Audio-Metadaten).
+     * Extrahiert Text aus einer Datei (PDF, Office, Plaintext, Audio-Metadaten & Transkription).
      * Gibt `null` zurück, wenn die Datei ein nicht-lesbares Binärformat ist.
      */
-    fun readTextFromFile(file: File, maxChars: Int = MAX_EXTRACTED_TEXT_CHARS): String? = try {
+    fun readTextFromFile(context: Context?, file: File, maxChars: Int = MAX_EXTRACTED_TEXT_CHARS): String? = try {
         if (!file.exists() || file.length() > MAX_FILE_SIZE_BYTES) {
             null
         } else {
@@ -101,16 +98,14 @@ object AttachmentStore {
                 OfficeTextExtractor.isSupported(name) -> {
                     OfficeTextExtractor.extract(file)?.take(maxChars)
                 }
-                // Audio: Metadaten
+                // Audio: Metadaten & Transkription via AudioFileTranscriber
                 isAudioFile(name, null) -> {
-                    val durMs = try {
-                        android.media.MediaMetadataRetriever().apply {
-                            setDataSource(file.absolutePath)
-                        }.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                    } catch (_: Exception) { 0L }
-                    val sec = durMs / 1000
-                    val display = name.substringAfterLast('_', name)
-                    "[Audio-Datei: \"$display\", Länge: ${sec / 60}:${String.format(java.util.Locale.getDefault(), "%02d", sec % 60)} Min]"
+                    if (context != null) {
+                        AudioFileTranscriber.getAudioInfoSync(context, file).summary
+                    } else {
+                        val display = file.name.substringAfterLast('_', file.name)
+                        "[Audio-Datei: \"$display\"]"
+                    }
                 }
                 // Binärdatei (Bilder, Archive, NUL-Bytes): Kein Text!
                 isBinaryFile(file) -> null
@@ -137,18 +132,25 @@ object AttachmentStore {
                 if (bytesRead <= 0) return false
                 var nonPrintableCount = 0
                 for (i in 0 until bytesRead) {
-                    val b = buffer[i].toInt() and 0xFF
-                    if (b == 0) return true // NUL-Byte => eindeutig Binärdatei!
-                    if (b < 9 || (b in 11..12) || (b in 14..31)) {
+                    val b = buffer[i].toInt()
+                    if (b == 0) return true // Null-Byte -> Binärdatei
+                    if (b < 32 && b != 9 && b != 10 && b != 13) {
                         nonPrintableCount++
                     }
                 }
-                (nonPrintableCount.toDouble() / bytesRead) > 0.10
+                // Wenn mehr als 10% nicht-druckbare Zeichen im ersten KB sind -> Binär
+                (nonPrintableCount.toFloat() / bytesRead) > 0.10f
             }
         } catch (_: Exception) {
-            false
+            true // Im Zweifel als Binärdatei behandeln
         }
     }
+
+    private val KNOWN_BINARY_EXTENSIONS = setOf(
+        "zip", "rar", "7z", "tar", "gz", "exe", "apk", "iso", "class", "dex",
+        "mp3", "wav", "m4a", "aac", "ogg", "flac", "mp4", "mkv", "avi", "mov",
+        "ttf", "otf", "woff", "woff2", "db", "sqlite"
+    )
 
     fun deleteSessionAttachments(context: Context, sessionId: String) {
         try {
@@ -166,80 +168,68 @@ object AttachmentStore {
         }
     }
 
-    // --- Foto ---
-
     fun importPhoto(context: Context, sessionId: String, uri: Uri): Attachment? {
-        return try {
-            val bounds = context.contentResolver.openInputStream(uri)?.use { input ->
-                BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { opts ->
-                    BitmapFactory.decodeStream(input, null, opts)
-                }
-            } ?: return null
-
-            val sample = calculateInSampleSize(bounds.outWidth, bounds.outHeight)
-
-            val source = context.contentResolver.openInputStream(uri)?.use { input ->
-                BitmapFactory.decodeStream(input, null, BitmapFactory.Options().apply { inSampleSize = sample })
-            } ?: return null
-
-            val rotation = readExifRotation(context, uri)
-            val rotated = if (rotation != 0) rotateBitmap(source, rotation) else source
-
-            val scaled = scaleToMaxDimension(rotated, THUMBNAIL_MAX_DIMENSION)
-            if (scaled !== source && scaled !== rotated) {
-                source.recycle()
-                rotated.recycle()
-            }
-
-            val fileName = "${UUID.randomUUID()}.jpg"
-            val target = File(attachmentsDir(context, sessionId), fileName)
-            FileOutputStream(target).use { out ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-            }
-            scaled.recycle()
-
-            val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
-            Attachment(
-                type = AttachmentType.PHOTO,
-                fileName = fileName,
-                originalName = resolveDisplayName(context, uri) ?: fileName,
-                mimeType = mimeType,
-                sizeBytes = target.length(),
-                width = bounds.outWidth,
-                height = bounds.outHeight
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Foto-Import fehlgeschlagen", e)
-            null
+        val mimeType = context.contentResolver.getType(uri)
+        val display = resolveDisplayName(context, uri) ?: "foto.jpg"
+        val size = try {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+        } catch (_: Exception) {
+            -1L
         }
+        if (size > MAX_FILE_SIZE_BYTES) {
+            Log.w(TAG, "Foto $display ist zu groß ($size Bytes)")
+            showToast(context, "Foto ist zu groß (max. 20 MB)")
+            return null
+        }
+
+        val fileName = "${UUID.randomUUID()}_${sanitizeFileName(display)}"
+        attachmentsDir(context, sessionId)
+        val copied = FileUtil.copyUriToInternalStorage(
+            context = context,
+            uri = uri,
+            fileName = "attachments/$sessionId/$fileName",
+            onProgress = null
+        ) ?: return null
+
+        val bmp = decodeBitmapSafely(copied)
+        val width = bmp?.width
+        val height = bmp?.height
+
+        return Attachment(
+            type = AttachmentType.PHOTO,
+            fileName = copied.name,
+            originalName = display,
+            mimeType = mimeType ?: "image/jpeg",
+            sizeBytes = copied.length(),
+            width = width,
+            height = height
+        )
     }
 
     fun importPhotoBitmap(context: Context, sessionId: String, bitmap: Bitmap): Attachment? {
-        return try {
-            val scaled = scaleToMaxDimension(bitmap, THUMBNAIL_MAX_DIMENSION)
-            val fileName = "${UUID.randomUUID()}.jpg"
-            val target = File(attachmentsDir(context, sessionId), fileName)
+        val display = "camera_capture_${System.currentTimeMillis()}.jpg"
+        val fileName = "${UUID.randomUUID()}_$display"
+        val target = File(attachmentsDir(context, sessionId), fileName)
+
+        try {
             FileOutputStream(target).use { out ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
             }
-            if (scaled !== bitmap) scaled.recycle()
-
-            Attachment(
-                type = AttachmentType.PHOTO,
-                fileName = fileName,
-                originalName = "kamera_${System.currentTimeMillis()}.jpg",
-                mimeType = "image/jpeg",
-                sizeBytes = target.length(),
-                width = bitmap.width,
-                height = bitmap.height
-            )
         } catch (e: Exception) {
-            Log.e(TAG, "Kamera-Foto-Import fehlgeschlagen", e)
-            null
+            Log.w(TAG, "Speichern des Kamera-Bitmaps fehlgeschlagen", e)
+            return null
         }
-    }
 
-    // --- Datei ---
+        return Attachment(
+            type = AttachmentType.PHOTO,
+            fileName = target.name,
+            originalName = display,
+            mimeType = "image/jpeg",
+            sizeBytes = target.length(),
+            width = bitmap.width,
+            height = bitmap.height
+        )
+    }
 
     fun importFile(context: Context, sessionId: String, uri: Uri): Attachment? {
         val mimeType = context.contentResolver.getType(uri)
@@ -249,7 +239,6 @@ object AttachmentStore {
             return importPhoto(context, sessionId, uri)
         }
 
-        // Veraltete Office-Binärformate (.doc, .xls, .ppt) SOFORT beim Import ablehnen (vor dem Kopieren!)
         if (OfficeTextExtractor.isLegacyBinary(display, mimeType) || isOle2Uri(context, uri)) {
             showToast(context, "Veraltete Office-Formate (.doc/.xls/.ppt) werden nicht unterstützt. Bitte nutze .docx, .xlsx, .pptx oder PDF.")
             return null
@@ -275,7 +264,7 @@ object AttachmentStore {
             onProgress = null
         ) ?: return null
 
-        val extractedText = readTextFromFile(copied, MAX_EXTRACTED_TEXT_CHARS)
+        val extractedText = readTextFromFile(context, copied, MAX_EXTRACTED_TEXT_CHARS)
 
         return Attachment(
             type = AttachmentType.FILE,
@@ -287,34 +276,28 @@ object AttachmentStore {
         )
     }
 
-    /**
-     * Prüft direkt am URI-Stream anhand der ersten 8 Magic Bytes, ob es ein OLE2 Compound Document ist
-     * (.doc, .xls, .ppt alter Binärstandard).
-     */
-    private fun isOle2Uri(context: Context, uri: Uri): Boolean {
+    private fun decodeBitmapSafely(file: File): Bitmap? {
         return try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val header = ByteArray(8)
-                val read = input.read(header)
-                if (read < 8) return false
-                // OLE2 magic bytes: D0 CF 11 E0 A1 B1 1A E1
-                header[0] == 0xD0.toByte() &&
-                header[1] == 0xCF.toByte() &&
-                header[2] == 0x11.toByte() &&
-                header[3] == 0xE0.toByte() &&
-                header[4] == 0xA1.toByte() &&
-                header[5] == 0xB1.toByte() &&
-                header[6] == 0x1A.toByte() &&
-                header[7] == 0xE1.toByte()
-            } ?: false
-        } catch (_: Exception) {
-            false
-        }
-    }
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, options)
+            val w = options.outWidth
+            val h = options.outHeight
+            if (w <= 0 || h <= 0) return null
 
-    private fun showToast(context: Context, message: String) {
-        Handler(Looper.getMainLooper()).post {
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            var sampleSize = 1
+            var currentW = w
+            var currentH = h
+            while (currentW > THUMBNAIL_MAX_DIMENSION || currentH > THUMBNAIL_MAX_DIMENSION) {
+                currentW /= 2
+                currentH /= 2
+                sampleSize *= 2
+            }
+
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeFile(file.absolutePath, decodeOptions)
+        } catch (e: Exception) {
+            Log.w(TAG, "Bitmap-Dekodierung fehlgeschlagen", e)
+            null
         }
     }
 
@@ -335,12 +318,6 @@ object AttachmentStore {
     fun isTextLikeFile(attachment: Attachment): Boolean =
         isTextLike(attachment.originalName, attachment.mimeType)
 
-    fun promptTextFor(context: Context, attachment: Attachment, maxChars: Int): String? {
-        attachment.extractedText?.takeIf { it.isNotBlank() }?.let { return it.take(maxChars) }
-        val file = findAttachmentFile(context, attachment.fileName)?.takeIf { it.exists() } ?: return null
-        return readTextFromFile(file, maxChars)
-    }
-
     private val IMAGE_EXTENSIONS = setOf(
         "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif"
     )
@@ -358,51 +335,44 @@ object AttachmentStore {
             context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                 if (c.moveToFirst() && !c.isNull(0)) return c.getString(0)
             }
-        } catch (_: Exception) {}
-        return uri.lastPathSegment?.substringAfterLast('/')
-    }
-
-    private fun calculateInSampleSize(width: Int, height: Int): Int {
-        var sample = 1
-        val maxSide = maxOf(width, height)
-        while (maxSide / (sample * 2) >= THUMBNAIL_MAX_DIMENSION && sample * 2 <= 16) {
-            sample *= 2
+        } catch (_: Exception) {
         }
-        return sample.coerceAtLeast(1)
-    }
-
-    private fun scaleToMaxDimension(bitmap: Bitmap, maxDim: Int): Bitmap {
-        val w = bitmap.width
-        val h = bitmap.height
-        if (w <= maxDim && h <= maxDim) return bitmap
-        val ratio = w.toFloat() / h.toFloat()
-        val (newW, newH) = if (w > h) {
-            maxDim to (maxDim / ratio).toInt()
-        } else {
-            (maxDim * ratio).toInt() to maxDim
+        return try {
+            uri.lastPathSegment?.substringAfterLast('/')
+        } catch (_: Exception) {
+            null
         }
-        return Bitmap.createScaledBitmap(bitmap, newW, newH, true)
     }
 
-    private fun readExifRotation(context: Context, uri: Uri): Int {
+    private fun isOle2Uri(context: Context, uri: Uri): Boolean {
         return try {
             context.contentResolver.openInputStream(uri)?.use { input ->
-                val exif = android.media.ExifInterface(input)
-                when (exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)) {
-                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                    else -> 0
-                }
-            } ?: 0
-        } catch (_: Exception) { 0 }
+                val header = ByteArray(8)
+                val read = input.read(header)
+                if (read < 8) return false
+                header[0] == 0xD0.toByte() &&
+                    header[1] == 0xCF.toByte() &&
+                    header[2] == 0x11.toByte() &&
+                    header[3] == 0xE0.toByte() &&
+                    header[4] == 0xA1.toByte() &&
+                    header[5] == 0xB1.toByte() &&
+                    header[6] == 0x1A.toByte() &&
+                    header[7] == 0xE1.toByte()
+            } ?: false
+        } catch (_: Exception) {
+            false
+        }
     }
 
-    private fun rotateBitmap(bitmap: Bitmap, degrees: Int): Bitmap {
-        if (degrees == 0) return bitmap
-        val matrix = android.graphics.Matrix().apply { postRotate(degrees.toFloat()) }
-        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-        if (rotated !== bitmap) bitmap.recycle()
-        return rotated
+    private fun showToast(context: Context, msg: String) {
+        try {
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        } catch (_: Throwable) {
+            try {
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            } catch (_: Throwable) {}
+        }
     }
 }

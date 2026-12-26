@@ -20,6 +20,7 @@ enum class TitleAutoMode(val label: String, val description: String) {
 object AppSettings {
     private const val PREFS_NAME = "jarvis_settings"
     private const val KEY_TITLE_AUTO_MODE = "title_auto_mode"
+    private const val KEY_VOSK_LANGUAGE = "vosk_language"
 
     fun getTitleAutoMode(context: Context): TitleAutoMode {
         val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -32,6 +33,21 @@ object AppSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_TITLE_AUTO_MODE, mode.name)
+            .apply()
+    }
+
+    /** Sprache für die Vosk-Audio-Transkription (Deutsch/Englisch). */
+    fun getVoskLanguage(context: Context): com.example.jarvis.audio.VoskLanguage {
+        val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_VOSK_LANGUAGE, null)
+        return stored?.let { name -> runCatching { com.example.jarvis.audio.VoskLanguage.valueOf(name) }.getOrNull() }
+            ?: com.example.jarvis.audio.VoskLanguage.GERMAN
+    }
+
+    fun setVoskLanguage(context: Context, language: com.example.jarvis.audio.VoskLanguage) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_VOSK_LANGUAGE, language.name)
             .apply()
     }
 }

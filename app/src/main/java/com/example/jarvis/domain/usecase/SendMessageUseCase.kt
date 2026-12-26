@@ -539,9 +539,27 @@ class SendMessageUseCase @Inject constructor(
                                 }
                             }
                         }
-                        else -> cappedFileExtract(att, fileBudget)?.let { extract ->
-                            fileTexts.add("[📄 Datei \"${att.originalName}\":]\n$extract")
-                            fileBudget -= extract.length
+                        isAudioAttachment(att) -> {
+                            val audioFile = AttachmentStore.findAttachmentFile(context, att.fileName)?.takeIf { it.exists() }
+                            if (audioFile != null) {
+                                val audioSummary = withContext(Dispatchers.IO) {
+                                    com.example.jarvis.audio.AudioFileTranscriber.transcribeAndGetSummary(context, audioFile)
+                                }
+                                val capped = audioSummary.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
+                                fileTexts.add(capped)
+                                fileBudget -= capped.length
+                            }
+                        }
+                        else -> {
+                            val extract = cappedFileExtract(att, fileBudget)
+                            if (extract != null) {
+                                if (AttachmentStore.isAudioAttachment(att)) {
+                                    fileTexts.add(extract)
+                                } else {
+                                    fileTexts.add("[📄 Datei \"${att.originalName}\":]\n$extract")
+                                }
+                                fileBudget -= extract.length
+                            }
                         }
                     }
                 }
@@ -606,9 +624,28 @@ class SendMessageUseCase @Inject constructor(
                             }
                         }
                         // Normale Datei → gekappter Textextrakt
-                        else -> cappedFileExtract(att, fileBudget)?.let { extract ->
-                            inlineTexts.add("[📄 Datei \"${att.originalName}\":]\n$extract")
-                            fileBudget -= extract.length
+                        // Audio: Sprach-Transkription direkt beim Senden ausführen
+                        isAudioAttachment(att) -> {
+                            val audioFile = AttachmentStore.findAttachmentFile(context, att.fileName)?.takeIf { it.exists() }
+                            if (audioFile != null) {
+                                val audioSummary = withContext(Dispatchers.IO) {
+                                    com.example.jarvis.audio.AudioFileTranscriber.transcribeAndGetSummary(context, audioFile)
+                                }
+                                val capped = audioSummary.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
+                                inlineTexts.add(capped)
+                                fileBudget -= capped.length
+                            }
+                        }
+                        else -> {
+                            val extract = cappedFileExtract(att, fileBudget)
+                            if (extract != null) {
+                                if (AttachmentStore.isAudioAttachment(att)) {
+                                    inlineTexts.add(extract)
+                                } else {
+                                    inlineTexts.add("[📄 Datei \"${att.originalName}\":]\n$extract")
+                                }
+                                fileBudget -= extract.length
+                            }
                         }
                     }
                 }
@@ -655,6 +692,10 @@ class SendMessageUseCase @Inject constructor(
     private fun isPdfAttachment(att: Attachment): Boolean =
         att.mimeType?.contains("pdf", ignoreCase = true) == true ||
             att.originalName.endsWith(".pdf", ignoreCase = true)
+
+    /** true, wenn der Anhang eine Audio-Datei ist (Mime-Typ oder Endung). */
+    private fun isAudioAttachment(att: Attachment): Boolean =
+        AttachmentStore.isAudioAttachment(att)
 
     /**
      * Gekappter Text eines Datei-Anhangs für den Prompt. Nutzt ausschließlich

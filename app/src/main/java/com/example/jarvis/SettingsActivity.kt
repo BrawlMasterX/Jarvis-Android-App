@@ -211,6 +211,10 @@ fun SettingsScreen(
             }
 
             item {
+                VoskSettingsSection(context = context)
+            }
+
+            item {
                 // Versionsnummer ermitteln
                 val currentVersion = if (isInPreview) {
                     "1.0.0-preview"

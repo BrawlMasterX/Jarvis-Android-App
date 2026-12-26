@@ -11,9 +11,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
@@ -371,39 +375,41 @@ fun MessageBubble(
             ThinkingBlock(message)
         }
 
-        Box {
-            Surface(
-                shape = shape,
-                color = bubbleColor,
-                shadowElevation = if (isUser) 2.dp else 0.dp,
-                modifier = Modifier
-                    .widthIn(max = 320.dp)
-                    .combinedClickable(
-                        onClick = {},
-                        onLongClick = { menuExpanded = true }
-                    )
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+        val showMainBubble = isUser || displayText.isNotBlank()
+
+        if (showMainBubble) {
+            Box {
+                Surface(
+                    shape = shape,
+                    color = bubbleColor,
+                    shadowElevation = if (isUser) 2.dp else 0.dp,
+                    modifier = Modifier
+                        .widthIn(max = 320.dp)
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = { menuExpanded = true }
+                        )
                 ) {
-                    if (isUser) {
-                        Column {
-                            if (message.attachments.isNotEmpty()) {
-                                MessageAttachmentRow(
-                                    attachments = message.attachments,
-                                    onPrimaryContent = false
+                    Box(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        if (isUser) {
+                            Column {
+                                if (message.attachments.isNotEmpty()) {
+                                    MessageAttachmentRow(
+                                        attachments = message.attachments,
+                                        onPrimaryContent = false
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                }
+                                Text(
+                                    text = displayText,
+                                    color = textColor,
+                                    fontSize = 16.sp,
+                                    lineHeight = 24.sp
                                 )
-                                Spacer(modifier = Modifier.height(6.dp))
                             }
-                            Text(
-                                text = displayText,
-                                color = textColor,
-                                fontSize = 16.sp,
-                                lineHeight = 24.sp
-                            )
-                        }
-                    } else {
-                        if (displayText.isNotBlank()) {
+                        } else {
                             FormattedMarkdownText(
                                 markdownText = displayText,
                                 textColor = textColor
@@ -411,50 +417,50 @@ fun MessageBubble(
                         }
                     }
                 }
-            }
 
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false }
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Kopieren") },
-                    onClick = {
-                        menuExpanded = false
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Message", fullCopyText))
-                        onCopy(fullCopyText)
-                    },
-                    leadingIcon = { Icon(CopyIcon, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                )
-
-                if (isUser) {
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
                     DropdownMenuItem(
-                        text = { Text("Bearbeiten") },
+                        text = { Text("Kopieren") },
                         onClick = {
                             menuExpanded = false
-                            onEdit(message)
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Message", fullCopyText))
+                            onCopy(fullCopyText)
                         },
-                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                        leadingIcon = { Icon(CopyIcon, contentDescription = null, modifier = Modifier.size(18.dp)) }
                     )
 
-                    DropdownMenuItem(
-                        text = { Text("Löschen", color = MaterialTheme.colorScheme.error) },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete(message)
-                        },
-                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
-                    )
-                } else {
-                    DropdownMenuItem(
-                        text = { Text("Wiederholen") },
-                        onClick = {
-                            menuExpanded = false
-                            onRegenerate(message)
-                        },
-                        leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                    )
+                    if (isUser) {
+                        DropdownMenuItem(
+                            text = { Text("Bearbeiten") },
+                            onClick = {
+                                menuExpanded = false
+                                onEdit(message)
+                            },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                        )
+
+                        DropdownMenuItem(
+                            text = { Text("Löschen", color = MaterialTheme.colorScheme.error) },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete(message)
+                            },
+                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
+                        )
+                    } else {
+                        DropdownMenuItem(
+                            text = { Text("Wiederholen") },
+                            onClick = {
+                                menuExpanded = false
+                                onRegenerate(message)
+                            },
+                            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                        )
+                    }
                 }
             }
         }
@@ -607,30 +613,69 @@ fun PhotoChip(photo: Attachment, onPrimaryContent: Boolean) {
 @Composable
 fun EditMessageDialog(
     initialText: String,
+    initialAttachments: List<Attachment>,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
+    onConfirm: (String, List<Attachment>) -> Unit,
+    onAddAttachment: () -> Unit = {}
 ) {
     var editedText by remember { mutableStateOf(initialText) }
+    var currentAttachments by remember { mutableStateOf(initialAttachments) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Nachricht bearbeiten") },
         text = {
-            OutlinedTextField(
-                value = editedText,
-                onValueChange = { editedText = it },
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 100.dp, max = 250.dp),
-                label = { Text("Deine Nachricht") },
-                shape = RoundedCornerShape(16.dp)
-            )
+                    .heightIn(min = 150.dp, max = 350.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = editedText,
+                    onValueChange = { editedText = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 100.dp, max = 200.dp),
+                    label = { Text("Deine Nachricht") },
+                    shape = RoundedCornerShape(16.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Anhänge:", style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.height(4.dp))
+                if (currentAttachments.isEmpty()) {
+                    Text("Keine Anhänge", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                } else {
+                    currentAttachments.forEach { att ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(att.originalName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f))
+                            IconButton(onClick = {
+                                currentAttachments = currentAttachments.filterNot { it.id == att.id }
+                            }) {
+                                Icon(Icons.Default.Close, contentDescription = "Entfernen", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(onClick = onAddAttachment) {
+                    Icon(Icons.Default.AttachFile, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Anhang hinzufügen")
+                }
+            }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (editedText.isNotBlank()) {
-                        onConfirm(editedText)
+                    if (editedText.isNotBlank() || currentAttachments.isNotEmpty()) {
+                        onConfirm(editedText, currentAttachments)
                     }
                 }
             ) {

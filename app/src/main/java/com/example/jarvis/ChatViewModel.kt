@@ -374,8 +374,8 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    fun editUserMessage(messageId: String, newText: String, onSessionUpdated: () -> Unit = {}) {
-        if (newText.isBlank()) return
+    fun editUserMessage(messageId: String, newText: String, newAttachments: List<Attachment>, onSessionUpdated: () -> Unit = {}) {
+        if (newText.isBlank() && newAttachments.isEmpty()) return
         stopGeneration()
 
         val currentSession = _uiState.value.activeSession ?: return
@@ -389,9 +389,9 @@ class ChatViewModel @Inject constructor(
                 currentSession.messages.removeAt(currentSession.messages.size - 1)
             }
 
-            // Update user message text
+            // Update user message text and attachments
             val oldMsg = currentSession.messages[index]
-            currentSession.messages[index] = oldMsg.copy(text = newText)
+            currentSession.messages[index] = oldMsg.copy(text = newText, attachments = newAttachments)
         }
 
         currentSession.lastUpdated = System.currentTimeMillis()
@@ -402,15 +402,18 @@ class ChatViewModel @Inject constructor(
         val updatedUserMsgText = synchronized(currentSession.messages) {
             currentSession.messages.lastOrNull()?.text ?: ""
         }
+        val updatedAttachments = synchronized(currentSession.messages) {
+            currentSession.messages.lastOrNull()?.attachments ?: emptyList()
+        }
 
-        if (updatedUserMsgText.isNotBlank()) {
+        if (updatedUserMsgText.isNotBlank() || updatedAttachments.isNotEmpty()) {
             // Remove the last message from session object so sendMessageUseCase can re-add it cleanly
             synchronized(currentSession.messages) {
                 if (currentSession.messages.isNotEmpty()) {
                     currentSession.messages.removeAt(currentSession.messages.size - 1)
                 }
             }
-            sendMessage(updatedUserMsgText, onSessionUpdated)
+            sendMessage(updatedUserMsgText, onSessionUpdated, updatedAttachments)
         }
     }
 
