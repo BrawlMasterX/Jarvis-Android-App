@@ -196,6 +196,8 @@ class SendMessageUseCase @Inject constructor(
         // State-Tags, die das Modell in GENAU dieser Nutzernachricht gewechselt hat
         // (nur für die Anzeige als kleines Feld im Verlauf, analog zu Tool-Cards).
         val appliedStateTags = mutableListOf<String>()
+        val generationStartMs = System.currentTimeMillis()
+        var totalGeneratedChars = 0
 
         try {
             var iteration = 0
@@ -244,9 +246,11 @@ class SendMessageUseCase @Inject constructor(
                     modelManager.chatStream(workingContext.toList()).collect { event ->
                     if (event.chunk.isNotEmpty()) {
                         accumulatedText += event.chunk
+                        totalGeneratedChars += event.chunk.length
                     }
                     if (event.thinkingChunk.isNotEmpty()) {
                         accumulatedThinking += event.thinkingChunk
+                        totalGeneratedChars += event.thinkingChunk.length
                     }
 
                     // State-Tags werden live angewendet, sobald ihr Öffnungs-Tag vollständig
@@ -400,6 +404,15 @@ class SendMessageUseCase @Inject constructor(
                         )
                     )
                 }
+            }
+
+            val generationEndMs = System.currentTimeMillis()
+            val durationSec = (generationEndMs - generationStartMs) / 1000.0f
+            val estimatedTokens = maxOf(1, totalGeneratedChars / 4)
+            val tps = if (durationSec > 0.05f) estimatedTokens / durationSec else 0f
+            if (tps > 0f) {
+                aiMsg = aiMsg.copy(tokensPerSecond = tps)
+                upsertAiMessage(currentSession, aiMsg)
             }
 
             // Session speichern & UI finalisieren

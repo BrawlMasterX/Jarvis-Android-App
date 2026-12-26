@@ -42,5 +42,9 @@ data class ChatMessage(
      * SendMessageUseCase ausschließlich für den Engine-Context gesetzt werden.
      * Wird nie serialisiert und nie in der UI angezeigt.
      */
-    val runtimeImages: List<String> = emptyList()
+    val runtimeImages: List<String> = emptyList(),
+    /**
+     * Generierungsgeschwindigkeit in Tokens pro Sekunde (tok/s), aggregiert über alle Iterationen.
+     */
+    val tokensPerSecond: Float? = null
 )

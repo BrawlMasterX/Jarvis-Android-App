@@ -561,6 +561,15 @@ fun MessageBubble(
                 }
             }
         }
+
+        if (!isUser && message.tokensPerSecond != null && message.tokensPerSecond > 0f) {
+            Text(
+                text = String.format(java.util.Locale.US, "%.1f tok/s", message.tokensPerSecond),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.padding(start = 8.dp, top = 4.dp)
+            )
+        }
     }
 }
 
