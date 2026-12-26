@@ -82,7 +82,7 @@ Das interessanteste Stück der App, weil es die einzige Engine ohne eigenes Mode
 |---|---|---|
 | Modelldownload | du besorgst eine Datei | schon auf dem Gerät |
 | RAM-Verbrauch | du wählst die Quantisierung | vom System verwaltet |
-| Bildverständnis | nur wenn das GGUF vision-capable ist | vorhanden |
+| Bildverständnis | gar nicht, da man eine extra Datei braucht | vorhanden |
 | Thinking | je nach Modell | nicht verfügbar |
 - Verfügbarkeit | hängt nur von deinem Gerät | hängt vom Systemdienst ab
 
