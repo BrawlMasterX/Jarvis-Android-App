@@ -1,8 +1,6 @@
 package com.example.jarvis
 
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,8 +11,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,6 +40,9 @@ class SettingsActivity : ComponentActivity() {
                     onTitleSettingsClick = {
                         startActivity(Intent(this, TitleSettingsActivity::class.java))
                     },
+                    onVoskModelsClick = {
+                        startActivity(Intent(this, VoskSettingsActivity::class.java))
+                    },
                     onCleanupClick = {
                         startActivity(Intent(this, ChatCleanupActivity::class.java))
                     }
@@ -49,17 +52,19 @@ class SettingsActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Das Einstellungsmenü: besteht ausschließlich aus Navigationseinträgen,
+ * die jeweils in die passende Ziel-Activity navigieren.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit = {},
     onModelsClick: () -> Unit = {},
     onTitleSettingsClick: () -> Unit = {},
+    onVoskModelsClick: () -> Unit = {},
     onCleanupClick: () -> Unit = {}
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val isInPreview = androidx.compose.ui.platform.LocalInspectionMode.current
-
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -100,169 +105,89 @@ fun SettingsScreen(
             }
 
             item {
-                ElevatedCard(
-                    onClick = onModelsClick,
-                    shape = RoundedCornerShape(24.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "Modelle",
-                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
-                            )
-                            Text(
-                                "Verwalten Sie Ihre geladenen KI-Modelle",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                SettingsNavigationEntry(
+                    icon = Icons.Default.Memory,
+                    title = "Modelle",
+                    subtitle = "Verwalten Sie Ihre geladenen KI-Modelle",
+                    onClick = onModelsClick
+                )
             }
 
             item {
-                ElevatedCard(
-                    onClick = onTitleSettingsClick,
-                    shape = RoundedCornerShape(24.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "Chat-Titel & Automatisierung",
-                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
-                            )
-                            Text(
-                                "Modus für KI-Titelgenerierung verwalten",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                SettingsNavigationEntry(
+                    icon = Icons.Default.AutoAwesome,
+                    title = "Chat-Titel & Automatisierung",
+                    subtitle = "Modus für KI-Titelgenerierung verwalten",
+                    onClick = onTitleSettingsClick
+                )
             }
 
             item {
-                ElevatedCard(
-                    onClick = onCleanupClick,
-                    shape = RoundedCornerShape(24.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "Chat-Speicher & Bereinigung",
-                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
-                            )
-                            Text(
-                                "Alte Chats bereinigen, Speicher verwalten",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                SettingsNavigationEntry(
+                    icon = Icons.Default.GraphicEq,
+                    title = "Audio-Transkription (Vosk)",
+                    subtitle = "Sprachmodelle für die Offline-Spracherkennung verwalten",
+                    onClick = onVoskModelsClick
+                )
             }
 
             item {
-                VoskSettingsSection(context = context)
+                SettingsNavigationEntry(
+                    icon = Icons.Default.CleaningServices,
+                    title = "Chat-Speicher & Bereinigung",
+                    subtitle = "Alte Chats bereinigen, Speicher verwalten",
+                    tint = MaterialTheme.colorScheme.error,
+                    onClick = onCleanupClick
+                )
             }
+        }
+    }
+}
 
-            item {
-                // Versionsnummer ermitteln
-                val currentVersion = if (isInPreview) {
-                    "1.0.0-preview"
-                } else {
-                    try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            context.packageManager.getPackageInfo(
-                                context.packageName,
-                                PackageManager.PackageInfoFlags.of(0)
-                            ).versionName
-                        } else {
-                            @Suppress("DEPRECATION")
-                            context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                        } ?: "1.0.0"
-                    } catch (e: Exception) {
-                        "1.0.0"
-                    }
-                }
-                ElevatedCard(
-                    onClick = {},
-                    shape = RoundedCornerShape(24.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "Über JARVIS",
-                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
-                            )
-                            Text(
-                                "Version $currentVersion",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                }
+/**
+ * Einheitlicher, klickbarer Navigationseintrag im Einstellungsmenü:
+ * Icon + Titel/Untertitel + Chevron nach rechts.
+ */
+@Composable
+private fun SettingsNavigationEntry(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant
+) {
+    ElevatedCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(28.dp)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

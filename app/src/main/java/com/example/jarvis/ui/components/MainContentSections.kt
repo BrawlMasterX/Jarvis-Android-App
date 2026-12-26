@@ -20,13 +20,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
@@ -448,12 +453,12 @@ fun ChatTopBar(
                     )
 
                     val statusText = when (modelStatus.state) {
-                        ModelEngineState.LOADED -> "🟢 Aktiv im RAM/VRAM geladen (Bereit)"
-                        ModelEngineState.LOADING -> "🟡 Wird in den Speicher geladen..."
-                        ModelEngineState.REMOTE -> "🌐 Remote-Server verbunden (Ollama / PC)"
-                        ModelEngineState.UNLOADED -> "⚪ Nicht im RAM (wird bei nächster Nachricht automatisch geladen)"
-                        ModelEngineState.SIMULATION -> "⚡ Simulations-Modus aktiv"
-                        ModelEngineState.AICORE -> "🤖 AICore (On-Device System-Modell bereit)"
+                        ModelEngineState.LOADED -> "Aktiv im RAM/VRAM geladen (Bereit)"
+                        ModelEngineState.LOADING -> "Wird in den Speicher geladen..."
+                        ModelEngineState.REMOTE -> "Remote-Server verbunden (Ollama / PC)"
+                        ModelEngineState.UNLOADED -> "Nicht im RAM (wird bei nächster Nachricht automatisch geladen)"
+                        ModelEngineState.SIMULATION -> "Simulations-Modus aktiv"
+                        ModelEngineState.AICORE -> "AICore (On-Device System-Modell bereit)"
                     }
                     Text(text = statusText, fontSize = 13.sp)
 
@@ -467,7 +472,7 @@ fun ChatTopBar(
 
                     if (modelStatus.state == ModelEngineState.LOADED && remainingFormatted.isNotBlank()) {
                         Text(
-                            text = "⏱ Inaktivitäts-Timer: Auto-Unload in $remainingFormatted Min",
+                            text = "Inaktivitäts-Timer: Auto-Unload in $remainingFormatted Min",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.primary
@@ -480,7 +485,7 @@ fun ChatTopBar(
                     showStatusDialog = false
                     onShowModelSelection()
                 }) {
-                    Text("🔄 Modell wechseln")
+                    Text("Modell wechseln")
                 }
             },
             dismissButton = {
@@ -489,13 +494,13 @@ fun ChatTopBar(
                         TextButton(onClick = {
                             onExtendTimer()
                         }) {
-                            Text("⏱ +5 Min")
+                            Text("+5 Min")
                         }
                         TextButton(onClick = {
                             onUnloadModel()
                             showStatusDialog = false
                         }) {
-                            Text("🗑 RAM leeren")
+                            Text("RAM leeren")
                         }
                     }
                     TextButton(onClick = { showStatusDialog = false }) {
@@ -747,7 +752,7 @@ fun MessageInputBar(
                 Spacer(modifier = Modifier.height(12.dp))
                 if (supportsVision) {
                     AttachmentSourceTile(
-                        emoji = "🖼️",
+                        icon = Icons.Default.PhotoLibrary,
                         title = "Foto auswählen",
                         subtitle = "Aus der Galerie öffnen",
                         onClick = {
@@ -756,7 +761,7 @@ fun MessageInputBar(
                         }
                     )
                     AttachmentSourceTile(
-                        emoji = "📷",
+                        icon = Icons.Default.PhotoCamera,
                         title = "Kamera",
                         subtitle = "Foto aufnehmen",
                         onClick = {
@@ -768,7 +773,7 @@ fun MessageInputBar(
                 // Datei-Upload ist für JEDES Modell verfügbar: Textdateien werden
                 // als Textextrakt in den Prompt injected (auch ohne Vision-Capability).
                 AttachmentSourceTile(
-                    emoji = "📄",
+                    icon = Icons.AutoMirrored.Filled.InsertDriveFile,
                     title = "Datei",
                     subtitle = "Dokument aus dem Storage öffnen",
                     onClick = {
@@ -786,7 +791,7 @@ fun MessageInputBar(
  */
 @Composable
 private fun AttachmentSourceTile(
-    emoji: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
     onClick: () -> Unit
@@ -803,7 +808,12 @@ private fun AttachmentSourceTile(
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(emoji, fontSize = 24.sp)
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp)
+            )
             Spacer(modifier = Modifier.width(16.dp))
             Column {
                 Text(title, fontWeight = FontWeight.SemiBold)
@@ -838,7 +848,7 @@ private fun AttachmentChipsRow(
 }
 
 /**
- * Einzelner Anhang-Chip: Thumbnail (Foto) bzw. Datei-Icon + Name + Größe, mit ❌.
+ * Einzelner Anhang-Chip: Thumbnail (Foto) bzw. Datei-Icon + Name + Größe, mit Close-Button.
  */
 @Composable
 private fun AttachmentChip(
@@ -882,10 +892,10 @@ private fun AttachmentChip(
                         )
                     }
                 } else {
-                    Text("📷", fontSize = 20.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                    Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(20.dp))
                 }
             } else {
-                Text("📄", fontSize = 20.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null, modifier = Modifier.size(20.dp))
                 Column(modifier = Modifier.widthIn(max = 140.dp)) {
                     Text(
                         attachment.originalName,
@@ -1368,7 +1378,7 @@ fun SessionMoveFolderDialog(
                         contentColor = MaterialTheme.colorScheme.error
                     )
                 ) {
-                    Text("🚫 Kein Ordner (Aus Ordner entfernen)", fontWeight = FontWeight.Bold)
+                    Text("Kein Ordner (aus Ordner entfernen)", fontWeight = FontWeight.Bold)
                 }
                 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1390,8 +1400,18 @@ fun SessionMoveFolderDialog(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            val icon = if (folder == "Favoriten") "⭐" else "📁"
-                            Text("$icon $folder", modifier = Modifier.fillMaxWidth())
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    if (folder == "Favoriten") Icons.Default.Star else Icons.Default.Folder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(folder)
+                            }
                         }
                     }
                 }

@@ -40,13 +40,13 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * Einstellungen-Segment "Audio-Transkription": Verwaltet die Vosk-Sprachmodelle
- * (Download/Deinstallation) und wählt die Transkriptionssprache.
+ * Inhalt der [VoskSettingsActivity] ("Audio-Transkription"): Verwaltet die
+ * Vosk-Sprachmodelle (Download/Deinstallation) und wählt die Transkriptionssprache.
  *
  * Bewusst KEIN Auto-Download: Der Nutzer entscheidet, welche Modelle installiert sind.
  */
 @Composable
-fun VoskSettingsSection(context: Context) {
+fun VoskSettingsContent(context: Context) {
     val installedStates by VoskModelProvider.installed.collectAsState()
     val progressStates by VoskModelProvider.downloadProgress.collectAsState()
     val scope = rememberCoroutineScope()
@@ -58,13 +58,6 @@ fun VoskSettingsSection(context: Context) {
     }
 
     Column {
-        Text(
-            text = "Audio-Transkription (Vosk, offline)",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
-        )
-
         ElevatedCard(shape = RoundedCornerShape(24.dp)) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(

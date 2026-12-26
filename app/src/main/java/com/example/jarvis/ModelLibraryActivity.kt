@@ -37,7 +37,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -491,13 +495,13 @@ fun ModelCardItem(
                 }
 
                 if (model.supportsThinking) {
-                    LibraryCapabilityChip(text = "🧠 Denkprozess")
+                    LibraryCapabilityChip(icon = Icons.Default.Psychology, text = "Denkprozess")
                 }
                 if (model.supportsFileUploads) {
-                    LibraryCapabilityChip(text = "📁 Uploads")
+                    LibraryCapabilityChip(icon = Icons.Default.Folder, text = "Uploads")
                 }
                 if (model.supportsVision) {
-                    LibraryCapabilityChip(text = "👁️ Vision")
+                    LibraryCapabilityChip(icon = Icons.Default.Visibility, text = "Vision")
                 }
             }
         }
@@ -508,17 +512,28 @@ fun ModelCardItem(
  * Chip zur Anzeige einer Modell-Fähigkeit (z.B. Vision, Uploads, Thinking).
  */
 @Composable
-fun LibraryCapabilityChip(text: String) {
+fun LibraryCapabilityChip(icon: ImageVector, text: String) {
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceVariant
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
+        Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -662,7 +677,7 @@ fun EditModelBottomSheet(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 SwitchRow(
-                    title = "📁 Datei-Uploads",
+                    title = "Datei-Uploads",
                     subtitle = "Kann Textinhalte aus Dateien verarbeiten",
                     checked = supportsFileUploads,
                     onCheckedChange = { supportsFileUploads = it }
@@ -671,7 +686,7 @@ fun EditModelBottomSheet(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 SwitchRow(
-                    title = "👁️ Vision / Bilderkennung",
+                    title = "Vision / Bilderkennung",
                     subtitle = "Multimodale Bildverarbeitung",
                     checked = supportsVision,
                     onCheckedChange = { supportsVision = it }
@@ -680,7 +695,7 @@ fun EditModelBottomSheet(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 SwitchRow(
-                    title = "🧠 Thinking / Denk-Modus",
+                    title = "Thinking / Denk-Modus",
                     subtitle = "Modell unterstützt Denken und kann per <think:active> in den Denk-Modus wechseln",
                     checked = supportsThinking,
                     onCheckedChange = { supportsThinking = it }
@@ -811,11 +826,11 @@ fun AddModelBottomSheet(
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(text = "Fähigkeiten", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
                     Spacer(modifier = Modifier.height(8.dp))
-                    SwitchRow(title = "📁 Datei-Uploads", subtitle = "Verarbeitet Dateien", checked = supportsFileUploads, onCheckedChange = { supportsFileUploads = it })
+                    SwitchRow(title = "Datei-Uploads", subtitle = "Verarbeitet Dateien", checked = supportsFileUploads, onCheckedChange = { supportsFileUploads = it })
                     Spacer(modifier = Modifier.height(8.dp))
-                    SwitchRow(title = "👁️ Vision", subtitle = "Bilderkennung", checked = supportsVision, onCheckedChange = { supportsVision = it })
+                    SwitchRow(title = "Vision", subtitle = "Bilderkennung", checked = supportsVision, onCheckedChange = { supportsVision = it })
                     Spacer(modifier = Modifier.height(8.dp))
-                    SwitchRow(title = "🧠 Thinking", subtitle = "Modell kann denken (State-Tag <think:active>)", checked = supportsThinking, onCheckedChange = { supportsThinking = it })
+                    SwitchRow(title = "Thinking", subtitle = "Modell kann denken (State-Tag <think:active>)", checked = supportsThinking, onCheckedChange = { supportsThinking = it })
                     Spacer(modifier = Modifier.height(24.dp))
                     Button(
                         onClick = { onImportClick(nameInput.ifBlank { null }, descInput.ifBlank { null }, supportsFileUploads, supportsVision, supportsThinking) },
@@ -865,11 +880,11 @@ fun AddModelBottomSheet(
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(text = "Fähigkeiten", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
                     Spacer(modifier = Modifier.height(8.dp))
-                    SwitchRow(title = "📁 Datei-Uploads", subtitle = "Verarbeitet Dateien", checked = supportsFileUploads, onCheckedChange = { supportsFileUploads = it })
+                    SwitchRow(title = "Datei-Uploads", subtitle = "Verarbeitet Dateien", checked = supportsFileUploads, onCheckedChange = { supportsFileUploads = it })
                     Spacer(modifier = Modifier.height(8.dp))
-                    SwitchRow(title = "👁️ Vision", subtitle = "Bilderkennung", checked = supportsVision, onCheckedChange = { supportsVision = it })
+                    SwitchRow(title = "Vision", subtitle = "Bilderkennung", checked = supportsVision, onCheckedChange = { supportsVision = it })
                     Spacer(modifier = Modifier.height(8.dp))
-                    SwitchRow(title = "🧠 Thinking", subtitle = "Modell kann denken (State-Tag <think:active>)", checked = supportsThinking, onCheckedChange = { supportsThinking = it })
+                    SwitchRow(title = "Thinking", subtitle = "Modell kann denken (State-Tag <think:active>)", checked = supportsThinking, onCheckedChange = { supportsThinking = it })
                     Spacer(modifier = Modifier.height(24.dp))
                     Button(
                         onClick = {
@@ -960,7 +975,7 @@ fun AddModelBottomSheet(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Fähigkeiten: 📁 Datei-Uploads & 👁️ Vision aktiv, 🧠 Thinking inaktiv",
+                                text = "Fähigkeiten: Datei-Uploads & Vision aktiv, Thinking inaktiv",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )

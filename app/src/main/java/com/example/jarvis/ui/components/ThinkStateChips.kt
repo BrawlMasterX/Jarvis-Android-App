@@ -4,7 +4,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Comment
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,9 +64,15 @@ private fun StateChangeChip(tag: String) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = if (activatesThinking) "🧠" else "💬",
-                style = MaterialTheme.typography.labelMedium
+            Icon(
+                imageVector = if (activatesThinking) Icons.Default.Psychology else Icons.AutoMirrored.Filled.Comment,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = if (activatesThinking) {
+                    MaterialTheme.colorScheme.onTertiaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
             )
             Text(
                 text = if (activatesThinking) "Denkmodus aktiviert" else "Normalmodus",

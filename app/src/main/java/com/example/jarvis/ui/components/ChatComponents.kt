@@ -16,10 +16,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -285,8 +288,15 @@ fun ThinkingBlock(message: ChatMessage) {
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                Icon(
+                    Icons.Default.Psychology,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "🧠 Denkprozess (${if (expanded) "ausblenden" else "anzeigen"})",
+                    text = "Denkprozess (${if (expanded) "ausblenden" else "anzeigen"})",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold,
@@ -565,7 +575,12 @@ fun MessageAttachmentRow(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("📄", fontSize = 14.sp)
+                    Icon(
+                        Icons.AutoMirrored.Filled.InsertDriveFile,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = if (onPrimaryContent) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         attachment.originalName,
@@ -603,7 +618,12 @@ fun PhotoChip(photo: Attachment, onPrimaryContent: Boolean) {
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("📷", fontSize = 14.sp)
+            Icon(
+                Icons.Default.PhotoCamera,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = if (onPrimaryContent) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Spacer(modifier = Modifier.width(6.dp))
             Text(photo.originalName, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
