@@ -258,4 +258,4 @@ Issues und Pull Requests sind willkommen. Bitte halte dich an die bestehende Sch
 
 ## Lizenz
 
-Siehe [LICENSE](LICENSE).
+Siehe [LICENSE.md](LICENSE.md).
