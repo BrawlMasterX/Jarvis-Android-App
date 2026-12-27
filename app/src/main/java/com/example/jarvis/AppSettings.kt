@@ -21,6 +21,9 @@ object AppSettings {
     private const val PREFS_NAME = "jarvis_settings"
     private const val KEY_TITLE_AUTO_MODE = "title_auto_mode"
     private const val KEY_VOSK_LANGUAGE = "vosk_language"
+    private const val KEY_TTS_LANGUAGE = "tts_language"
+    private const val KEY_TTS_VOICE_NAME = "tts_voice_name"
+    private const val KEY_TTS_SPEED = "tts_speed"
 
     fun getTitleAutoMode(context: Context): TitleAutoMode {
         val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -48,6 +51,45 @@ object AppSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_VOSK_LANGUAGE, language.name)
+            .apply()
+    }
+
+    /** Sprache für die Text-to-Speech Sprachausgabe. */
+    fun getTtsLanguage(context: Context): com.example.jarvis.audio.TtsLanguage {
+        val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_TTS_LANGUAGE, null)
+        return stored?.let { name -> runCatching { com.example.jarvis.audio.TtsLanguage.valueOf(name) }.getOrNull() }
+            ?: com.example.jarvis.audio.TtsLanguage.GERMAN
+    }
+
+    fun setTtsLanguage(context: Context, language: com.example.jarvis.audio.TtsLanguage) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_TTS_LANGUAGE, language.name)
+            .apply()
+    }
+
+    fun getTtsVoiceName(context: Context): String? {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_TTS_VOICE_NAME, null)
+    }
+
+    fun setTtsVoiceName(context: Context, voiceName: String?) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_TTS_VOICE_NAME, voiceName)
+            .apply()
+    }
+
+    fun getTtsSpeed(context: Context): Float {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getFloat(KEY_TTS_SPEED, 1.0f)
+    }
+
+    fun setTtsSpeed(context: Context, speed: Float) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_TTS_SPEED, speed)
             .apply()
     }
 }

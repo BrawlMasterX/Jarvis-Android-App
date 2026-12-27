@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,6 +44,9 @@ class SettingsActivity : ComponentActivity() {
                     onVoskModelsClick = {
                         startActivity(Intent(this, VoskSettingsActivity::class.java))
                     },
+                    onTtsSettingsClick = {
+                        startActivity(Intent(this, TtsSettingsActivity::class.java))
+                    },
                     onCleanupClick = {
                         startActivity(Intent(this, ChatCleanupActivity::class.java))
                     }
@@ -63,6 +67,7 @@ fun SettingsScreen(
     onModelsClick: () -> Unit = {},
     onTitleSettingsClick: () -> Unit = {},
     onVoskModelsClick: () -> Unit = {},
+    onTtsSettingsClick: () -> Unit = {},
     onCleanupClick: () -> Unit = {}
 ) {
     Scaffold(
@@ -128,6 +133,15 @@ fun SettingsScreen(
                     title = "Audio-Transkription (Vosk)",
                     subtitle = "Sprachmodelle für die Offline-Spracherkennung verwalten",
                     onClick = onVoskModelsClick
+                )
+            }
+
+            item {
+                SettingsNavigationEntry(
+                    icon = Icons.Default.VolumeUp,
+                    title = "Text-to-Speech (Sprachausgabe)",
+                    subtitle = "System-TTS, Sprachen und Offline-Backup verwalten",
+                    onClick = onTtsSettingsClick
                 )
             }
 

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.ui.graphics.PathFillType
 
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -571,6 +572,7 @@ fun MessageBubble(
                 tokensPerSecond = message.tokensPerSecond,
                 timestamp = message.timestamp,
                 copyText = fullCopyText,
+                message = message,
                 onRegenerate = { onRegenerate(message) },
                 onContinue = { onContinue(message) },
                 modifier = Modifier.padding(start = 8.dp, top = 2.dp)
@@ -589,11 +591,15 @@ private fun MessageActionBar(
     tokensPerSecond: Float?,
     timestamp: Long,
     copyText: String,
+    message: ChatMessage? = null,
     onRegenerate: () -> Unit,
     onContinue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val currentSpeakingId by com.example.jarvis.audio.TtsPlayer.currentMessageId.collectAsState()
+    val isThisMessageSpeaking = message != null && currentSpeakingId == message.id
+
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -606,8 +612,17 @@ private fun MessageActionBar(
             clipboard.setPrimaryClip(ClipData.newPlainText("Message", copyText))
         }
         ActionIconButton(icon = Icons.Default.Sync, description = "Neu generieren", onClick = onRegenerate)
-        ActionIconButton(icon = Icons.Default.VolumeUp, description = "Vorlesen") {
-            Toast.makeText(context, "TTS noch nicht implementiert", Toast.LENGTH_SHORT).show()
+        ActionIconButton(
+            icon = if (isThisMessageSpeaking) Icons.Default.Stop else Icons.Default.VolumeUp,
+            description = if (isThisMessageSpeaking) "Stoppen" else "Vorlesen"
+        ) {
+            if (isThisMessageSpeaking) {
+                com.example.jarvis.audio.TtsPlayer.stop()
+                Toast.makeText(context, "Vorlesen gestoppt", Toast.LENGTH_SHORT).show()
+            } else {
+                com.example.jarvis.audio.TtsPlayer.speak(context, copyText, message)
+                Toast.makeText(context, "Vorlesen gestartet", Toast.LENGTH_SHORT).show()
+            }
         }
         ActionIconButton(icon = Icons.Default.PlayArrow, description = "Fortsetzen", onClick = onContinue)
 
