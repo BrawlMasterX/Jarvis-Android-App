@@ -142,6 +142,33 @@ private fun ToolCallRow(record: ToolCallRecord) {
                 }
             }
 
+            // Internet-Bilder direkt anzeigen (sofort nach Tool-Aufruf, ohne Ausklappen), nebeneinander scrollbar
+            if (webMeta.images.isNotEmpty() && record.status == ToolCallStatus.SUCCESS) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        webMeta.images.forEach { imgUrl ->
+                            AsyncImage(
+                                model = imgUrl,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(120.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                        }
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = expanded) {
                 Column(
                     modifier = Modifier
@@ -150,31 +177,6 @@ private fun ToolCallRow(record: ToolCallRecord) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     DetailBlock(label = "Argumente", content = record.args)
-
-                    // Internet-Bilder anzeigen, falls vorhanden
-                    if (webMeta.images.isNotEmpty()) {
-                        Text(
-                            text = "Gefundene Bilder",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            webMeta.images.forEach { imgUrl ->
-                                AsyncImage(
-                                    model = imgUrl,
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(120.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                )
-                            }
-                        }
-                    }
 
                     record.result?.let { result ->
                         val cleanResultText = stripWebMeta(result)
