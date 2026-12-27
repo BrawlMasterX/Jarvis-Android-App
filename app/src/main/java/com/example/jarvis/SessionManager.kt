@@ -178,6 +178,7 @@ class SessionManager(private val context: Context) {
             msgJson.put("text", msg.text)
             msgJson.put("isUser", msg.isUser)
             msgJson.put("senderName", msg.senderName)
+            msgJson.put("timestamp", msg.timestamp)
             if (msg.postToolText != null) {
                 msgJson.put("postToolText", msg.postToolText)
             } else {
@@ -230,6 +231,7 @@ class SessionManager(private val context: Context) {
             } else {
                 null
             }
+            val timestamp = msgJson.optLong("timestamp", 0L)
 
             val (finalThinking, cleanedText) = if (!isUser && (rawText.contains("<think", ignoreCase = true) || rawText.contains("<thought", ignoreCase = true) || rawText.contains("<reasoning", ignoreCase = true))) {
                 val split = com.example.jarvis.tools.ToolCallParser.splitThinking(rawText)
@@ -254,7 +256,8 @@ class SessionManager(private val context: Context) {
                     thinkingText = finalThinking,
                     stateChanges = stateChanges,
                     attachments = Attachment.fromJsonArray(msgJson.optJSONArray("attachments")),
-                    tokensPerSecond = tokensPerSecond
+                    tokensPerSecond = tokensPerSecond,
+                    timestamp = timestamp
                 )
             )
         }

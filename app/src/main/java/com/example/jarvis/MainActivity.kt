@@ -209,6 +209,9 @@ fun MainScreen(
         onRegenerateMessage = { message ->
             chatViewModel.regenerateAiResponse(message.id) { sessionViewModel.refreshSessionList() }
         },
+        onContinueMessage = { message ->
+            chatViewModel.continueAiResponse(message.id) { sessionViewModel.refreshSessionList() }
+        },
         onSwitchToSimulation = { chatViewModel.switchToSimulation { sessionViewModel.refreshSessionList() } },
         onSwitchModel = { path -> chatViewModel.switchModel(path) { sessionViewModel.refreshSessionList() } },
         onShowModelSelection = { chatViewModel.showModelSelectionSheet() },
@@ -254,6 +257,7 @@ fun MainContent(
     onDeleteMessage: (ChatMessage) -> Unit = {},
     onEditMessage: (ChatMessage, String, List<Attachment>) -> Unit = { _, _, _ -> },
     onRegenerateMessage: (ChatMessage) -> Unit = {},
+    onContinueMessage: (ChatMessage) -> Unit = {},
     onSwitchToSimulation: () -> Unit,
     onSwitchModel: (String) -> Unit,
     onShowModelSelection: () -> Unit,
@@ -553,7 +557,9 @@ fun MainContent(
                     },
                     onEditMessage = { msg -> messageToEdit = msg },
                     onDeleteMessage = onDeleteMessage,
-                    onRegenerateMessage = onRegenerateMessage
+                    onRegenerateMessage = onRegenerateMessage,
+                    onContinueMessage = onContinueMessage,
+                    continuingMessageId = uiState.continuingMessageId
                 )
 
                 MessageInputBar(

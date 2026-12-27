@@ -493,6 +493,166 @@ class SendMessageUseCase @Inject constructor(
     // --- Helpers ---
 
     /**
+     * Setzt die Antwort einer bestehenden AI-Nachricht NAHTLOS fort
+     * ("Fortsetzen"-Symbol in der Aktionsleiste).
+     *
+     * Der Working Context enthält die komplette (bereits sichtbare) History —
+     * damit das Modell seine eigene, unterbrochene Antwort als Assistenz-Teil
+     * sieht. Zusätzlich wird eine versteckte Anweisung (Rolle: user/System) ans
+     * Ende gehängt, die zur nahtlosen Fortsetzung ohne Text-Wiederholung auffordert.
+     *
+     * Die neu generierten Tokens werden live an die bestehende Nachricht angehängt
+     * (kein neuer Chat-Eintrag). Tool-Calls werden für die Anzeige bereinigt,
+     * hier (bewusst) NICHT ausgeführt — Fortsetzen dient der Vervollständigung
+     * einer Textantwort.
+     */
+    suspend fun continueResponse(
+        scope: CoroutineScope,
+        currentSession: ChatSession,
+        aiMessageId: String,
+        onSessionUpdated: () -> Unit,
+        onUiStateUpdate: (ChatUiState) -> Unit,
+        initialUiState: ChatUiState
+    ) {
+        fun safeGetMessages(): List<ChatMessage> = synchronized(currentSession.messages) {
+            currentSession.messages.toList()
+        }
+
+        // Ziel-Nachricht prüfen
+        val targetIndex = synchronized(currentSession.messages) {
+            currentSession.messages.indexOfFirst { it.id == aiMessageId && !it.isUser }
+        }
+        if (targetIndex == -1) return
+        val targetMsg = synchronized(currentSession.messages) { currentSession.messages[targetIndex] }
+
+        // Sichtbarer (bereits generierter) Teil der unterbrochenen Antwort
+        val baseText = listOfNotNull(
+            targetMsg.text.takeIf { it.isNotBlank() },
+            targetMsg.postToolText?.takeIf { it.isNotBlank() }
+        ).joinToString("\n\n")
+
+        // Verbindungstest (analog zu execute)
+        try {
+            val connectionResult = modelManager.testCurrentEngine()
+            if (connectionResult.isFailure) {
+                throw connectionResult.exceptionOrNull() ?: Exception("Modell nicht erreichbar")
+            }
+        } catch (e: Exception) {
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, "Das ausgewählte Modell ist nicht erreichbar. Fortsetzen fehlgeschlagen.", Toast.LENGTH_LONG).show()
+            }
+            onUiStateUpdate(initialUiState.copy(
+                activeSession = currentSession,
+                chatHistory = safeGetMessages(),
+                isLoading = false,
+                showModelSelectionSheet = true
+            ))
+            return
+        }
+
+        // Working Context: bereinigte History + System-Prompt; die unterbrochene
+        // AI-Antwort steckt bereits als Assistenz-Nachricht im Kontext.
+        val basePersona = "Du bist Jarvis, ein intelligenter KI-Assistent. Antworte immer präzise, freundlich und auf Deutsch."
+        val toolInstructions = ToolPromptBuilder.buildInstructions(
+            enableThinking = ThinkModeState.modelSupportsThinking
+        )
+        val workingContext = buildWorkingContext(currentSession, "$basePersona$toolInstructions")
+
+        // Versteckte Fortsetzungs-Anweisung als letzte (Nutzer-)Rolle
+        val tail = baseText.takeLast(500)
+        workingContext.add(
+            ChatMessage(
+                text = "DEINE LETZTE ANTWORT WURDE UNTERBROCHEN. Setze sie exakt nahtlos fort: " +
+                    "Wiederhole KEINEN bereits vorhandenen Text, beginne direkt an der Stelle, " +
+                    "an der die Antwort aufgehört hat, und beende sie sinnvoll. " +
+                    "Die Antwort endete zuletzt mit: \"…$tail\"",
+                isUser = true,
+                senderName = "System"
+            )
+        )
+
+        var accumulatedText = ""
+        var accumulatedThinking = ""
+        var lastPersistMs = 0L
+        var totalGeneratedChars = 0
+
+        try {
+            modelManager.chatStream(workingContext.toList()).collect { event ->
+                if (event.chunk.isNotEmpty()) {
+                    accumulatedText += event.chunk
+                    totalGeneratedChars += event.chunk.length
+                }
+                if (event.thinkingChunk.isNotEmpty()) {
+                    accumulatedThinking += event.thinkingChunk
+                    totalGeneratedChars += event.thinkingChunk.length
+                }
+
+                val split = ToolCallParser.splitThinking(accumulatedText)
+                val cleanContinuation = ToolCallParser.removeToolCalls(split.answer)
+                val newThinking = listOfNotNull(
+                    targetMsg.thinkingText?.takeIf { it.isNotBlank() },
+                    accumulatedThinking.ifBlank { null },
+                    split.thinking.ifBlank { null }
+                ).distinct().joinToString("\n\n").ifBlank { null }
+
+                val joinedText = "$baseText$cleanContinuation"
+                synchronized(currentSession.messages) {
+                    val idx = currentSession.messages.indexOfFirst { it.id == aiMessageId }
+                    if (idx != -1) {
+                        currentSession.messages[idx] = currentSession.messages[idx].copy(
+                            text = joinedText,
+                            thinkingText = newThinking
+                        )
+                    }
+                }
+
+                val now = System.currentTimeMillis()
+                if (now - lastPersistMs >= PERSIST_THROTTLE_MS) {
+                    lastPersistMs = now
+                    sessionManager.updateSession(currentSession)
+                    onSessionUpdated()
+                }
+
+                onUiStateUpdate(initialUiState.copy(
+                    activeSession = currentSession,
+                    chatHistory = safeGetMessages(),
+                    isLoading = true
+                ))
+            }
+
+            // Final persistieren
+            currentSession.lastUpdated = System.currentTimeMillis()
+            sessionManager.updateSession(currentSession)
+            onSessionUpdated()
+            onUiStateUpdate(initialUiState.copy(
+                activeSession = currentSession,
+                chatHistory = safeGetMessages(),
+                isLoading = false
+            ))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Teil-Content bleibt erhalten (live in-place persistiert)
+            if (sessionManager.getSession(currentSession.id) != null) {
+                sessionManager.updateSession(currentSession)
+                onSessionUpdated()
+            }
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Fortsetzen der Antwort fehlgeschlagen", e)
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, "Fortsetzen fehlgeschlagen: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+            sessionManager.updateSession(currentSession)
+            onSessionUpdated()
+            onUiStateUpdate(initialUiState.copy(
+                activeSession = currentSession,
+                chatHistory = safeGetMessages(),
+                isLoading = false
+            ))
+        }
+    }
+
+
+    /**
      * Baut den Working Context für das LLM: bereinigte Vergangenheits-Messages
      * (inkl. postToolText der KI!), die aktuelle Nutzernachricht und den
      * System-Prompt mit Tool-Dokumentation als einzige, konsistente System-Anleitung.

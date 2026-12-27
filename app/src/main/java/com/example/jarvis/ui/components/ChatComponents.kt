@@ -3,6 +3,7 @@ package com.example.jarvis.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -23,7 +24,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.ui.graphics.PathFillType
+
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -378,7 +384,10 @@ fun MessageBubble(
     onCopy: (String) -> Unit = {},
     onEdit: (ChatMessage) -> Unit = {},
     onDelete: (ChatMessage) -> Unit = {},
-    onRegenerate: (ChatMessage) -> Unit = {}
+    onRegenerate: (ChatMessage) -> Unit = {},
+    onContinue: (ChatMessage) -> Unit = {},
+    /** Während "Fortsetzen" läuft: Aktionsleiste dieser Nachricht ausblenden. */
+    hideActionBar: Boolean = false
 ) {
     val context = LocalContext.current
     val isUser = message.isUser
@@ -435,7 +444,15 @@ fun MessageBubble(
             )
         }
 
-        if (!isUser && !hasToolCalls) {
+        // Dezenter Hinweis aufTool-Calls (ohne rohe Tags/JSON) + Denkprozess
+        if (hasToolCalls) {
+            ToolCallsHint(
+                toolCalls = message.toolCalls,
+                modifier = Modifier.padding(bottom = 2.dp)
+            )
+        }
+
+        if (!isUser) {
             ThinkingBlock(message)
         }
 
@@ -449,9 +466,15 @@ fun MessageBubble(
                     shadowElevation = if (isUser) 2.dp else 0.dp,
                     modifier = Modifier
                         .widthIn(max = 320.dp)
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = { menuExpanded = true }
+                        .then(
+                            if (isUser) {
+                                Modifier.combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { menuExpanded = true }
+                                )
+                            } else {
+                                Modifier
+                            }
                         )
                 ) {
                     Box(
@@ -482,22 +505,30 @@ fun MessageBubble(
                     }
                 }
 
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Kopieren") },
-                        onClick = {
-                            menuExpanded = false
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Message", fullCopyText))
-                            onCopy(fullCopyText)
-                        },
-                        leadingIcon = { Icon(CopyIcon, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                    )
+                // Long-Press-Menü nur noch für NUTZER-Messages (AI-Nachrichten
+                // haben die dauerhafte Aktionsleiste unterhalb der Bubble).
+                if (isUser) {
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Kopieren") },
+                            onClick = {
+                                menuExpanded = false
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Message", fullCopyText))
+                                onCopy(fullCopyText)
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        )
 
-                    if (isUser) {
                         DropdownMenuItem(
                             text = { Text("Bearbeiten") },
                             onClick = {
@@ -515,27 +546,11 @@ fun MessageBubble(
                             },
                             leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
                         )
-                    } else {
-                        DropdownMenuItem(
-                            text = { Text("Wiederholen") },
-                            onClick = {
-                                menuExpanded = false
-                                onRegenerate(message)
-                            },
-                            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                        )
                     }
                 }
             }
         }
 
-        if (hasToolCalls) {
-            ToolCallCard(
-                toolCalls = message.toolCalls,
-                modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
-            )
-            ThinkingBlock(message)
-        }
 
         if (!isUser && !postText.isNullOrBlank()) {
             Box {
@@ -545,10 +560,6 @@ fun MessageBubble(
                     shadowElevation = 0.dp,
                     modifier = Modifier
                         .widthIn(max = 320.dp)
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = { menuExpanded = true }
-                        )
                 ) {
                     Box(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
@@ -562,16 +573,95 @@ fun MessageBubble(
             }
         }
 
-        if (!isUser && message.tokensPerSecond != null && message.tokensPerSecond > 0f) {
-            Text(
-                text = String.format(java.util.Locale.US, "%.1f tok/s", message.tokensPerSecond),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.padding(start = 8.dp, top = 4.dp)
+        // Dauerhafte, dezente Aktionsleiste unter jeder KI-Nachricht
+        if (!isUser && !hideActionBar) {
+            MessageActionBar(
+                tokensPerSecond = message.tokensPerSecond,
+                timestamp = message.timestamp,
+                copyText = fullCopyText,
+                onRegenerate = { onRegenerate(message) },
+                onContinue = { onContinue(message) },
+                modifier = Modifier.padding(start = 8.dp, top = 2.dp)
             )
         }
     }
 }
+
+/**
+ * Dauerhafte, dezente Icon-Leiste unter jeder KI-Nachricht:
+ * Kopieren · Neu generieren · Vorlesen (Toast-Platzhalter) · Fortsetzen,
+ * rechts davon tok/s und Zeitstempel (z.B. "23. Dez., 14:53").
+ */
+@Composable
+private fun MessageActionBar(
+    tokensPerSecond: Float?,
+    timestamp: Long,
+    copyText: String,
+    onRegenerate: () -> Unit,
+    onContinue: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ActionIconButton(
+            icon = Icons.Rounded.ContentCopy,
+            description = "Kopieren"
+        ) {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Message", copyText))
+        }
+        ActionIconButton(icon = Icons.Default.Sync, description = "Neu generieren", onClick = onRegenerate)
+        ActionIconButton(icon = Icons.Default.VolumeUp, description = "Vorlesen") {
+            Toast.makeText(context, "TTS noch nicht implementiert", Toast.LENGTH_SHORT).show()
+        }
+        ActionIconButton(icon = Icons.Default.PlayArrow, description = "Fortsetzen", onClick = onContinue)
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        if (tokensPerSecond != null && tokensPerSecond > 0f) {
+            Text(
+                text = String.format(java.util.Locale.US, "%.1f tok/s", tokensPerSecond),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+        }
+        if (timestamp > 0L) {
+            Text(
+                text = formatMessageTimestamp(timestamp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActionIconButton(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(36.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+/** Zeitstempel im Format "23. Dez., 14:53". */
+private fun formatMessageTimestamp(millis: Long): String =
+    java.text.SimpleDateFormat("d. MMM, HH:mm", java.util.Locale.GERMAN)
+        .format(java.util.Date(millis))
 
 @Composable
 fun MessageAttachmentRow(

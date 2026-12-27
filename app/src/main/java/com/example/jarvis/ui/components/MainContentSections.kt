@@ -577,7 +577,10 @@ fun ChatMessageList(
     onScrollToBottom: () -> Unit,
     onEditMessage: (ChatMessage) -> Unit,
     onDeleteMessage: (ChatMessage) -> Unit,
-    onRegenerateMessage: (ChatMessage) -> Unit
+    onRegenerateMessage: (ChatMessage) -> Unit,
+    onContinueMessage: (ChatMessage) -> Unit = {},
+    /** ID der AI-Nachricht, deren Antwort gerade fortgesetzt wird (Aktionsleiste verbergen). */
+    continuingMessageId: String? = null
 ) {
     Box(
         modifier = modifier
@@ -603,7 +606,9 @@ fun ChatMessageList(
                         onCopy = {},
                         onEdit = { msg -> onEditMessage(msg) },
                         onDelete = { msg -> onDeleteMessage(msg) },
-                        onRegenerate = { msg -> onRegenerateMessage(msg) }
+                        onRegenerate = { msg -> onRegenerateMessage(msg) },
+                        onContinue = { msg -> onContinueMessage(msg) },
+                        hideActionBar = message.id == continuingMessageId
                     )
                 }
 

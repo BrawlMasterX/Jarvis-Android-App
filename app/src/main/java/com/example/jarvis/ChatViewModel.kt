@@ -31,7 +31,12 @@ data class ChatUiState(
     val modelName: String? = null,
     val showModelSelectionSheet: Boolean = false,
     val modelUnreachableError: String? = null,
-    val pendingAutoResendPrompt: String? = null
+    val pendingAutoResendPrompt: String? = null,
+    /**
+     * ID der AI-Nachricht, deren Antwort gerade per "Fortsetzen" verlängert wird.
+     * Solange gesetzt, bleibt die Aktionsleiste dieser Nachricht verborgen.
+     */
+    val continuingMessageId: String? = null
 )
 
 
@@ -451,6 +456,40 @@ class ChatViewModel @Inject constructor(
             sessionManager.updateSession(currentSession)
             onSessionUpdated()
             sendMessage(promptToReRun!!, onSessionUpdated)
+        }
+    }
+
+    /**
+     * Setzt die (abgebrochene) Antwort der KI NAHTLOS fort: Die neu generierten
+     * Tokens werden direkt an die bestehende Bubble angehängt (keine neue
+     * Nachricht). Nach Abschluss wird die Aktionsleiste wieder eingeblendet
+     * (continuingMessageId -> null).
+     */
+    fun continueAiResponse(aiMessageId: String, onSessionUpdated: () -> Unit = {}) {
+        stopGeneration()
+
+        val currentSession = _uiState.value.activeSession ?: return
+        val exists = synchronized(currentSession.messages) {
+            currentSession.messages.any { it.id == aiMessageId && !it.isUser }
+        }
+        if (!exists) return
+
+        _uiState.update { it.copy(isLoading = true, continuingMessageId = aiMessageId) }
+
+        activeGenerationJob = viewModelScope.launch {
+            try {
+                sendMessageUseCase.continueResponse(
+                    scope = viewModelScope,
+                    currentSession = currentSession,
+                    aiMessageId = aiMessageId,
+                    onSessionUpdated = onSessionUpdated,
+                    onUiStateUpdate = { newState -> _uiState.value = newState },
+                    initialUiState = _uiState.value
+                )
+            } finally {
+                _uiState.update { it.copy(isLoading = false, continuingMessageId = null) }
+                activeGenerationJob = null
+            }
         }
     }
 

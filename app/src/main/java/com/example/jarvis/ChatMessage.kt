@@ -46,5 +46,11 @@ data class ChatMessage(
     /**
      * Generierungsgeschwindigkeit in Tokens pro Sekunde (tok/s), aggregiert über alle Iterationen.
      */
-    val tokensPerSecond: Float? = null
+    val tokensPerSecond: Float? = null,
+    /**
+     * Erstellungszeitpunkt der Nachricht (Epoch-Millisekunden). Wird in der
+     * Aktionsleiste als Zeitstempel angezeigt (z. B. "23. Dez., 14:53").
+     * 0 = unbekannt (z.B. bei Altdaten) — dann wird nichts angezeigt.
+     */
+    val timestamp: Long = System.currentTimeMillis()
 )
