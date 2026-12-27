@@ -64,6 +64,11 @@ import com.example.jarvis.model.AttachmentType
 import com.example.jarvis.tools.MathEngine
 import com.example.jarvis.data.AttachmentStore
 import com.example.jarvis.util.FileUtil
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val TOOL_DISPLAY_NAMES = mapOf(
     "web:search" to "Websuche",
@@ -618,10 +623,8 @@ private fun MessageActionBar(
         ) {
             if (isThisMessageSpeaking) {
                 com.example.jarvis.audio.TtsPlayer.stop()
-                Toast.makeText(context, "Vorlesen gestoppt", Toast.LENGTH_SHORT).show()
             } else {
                 com.example.jarvis.audio.TtsPlayer.speak(context, copyText, message)
-                Toast.makeText(context, "Vorlesen gestartet", Toast.LENGTH_SHORT).show()
             }
         }
         ActionIconButton(icon = Icons.Default.PlayArrow, description = "Fortsetzen", onClick = onContinue)
@@ -646,22 +649,67 @@ private fun MessageActionBar(
     }
 }
 
+/**
+ * Kleiner Icon-Button mit Long-Press-Tooltip.
+ *
+ * Der Tooltip wird über ein Popup gerendert und beeinflusst damit das
+ * Layout NICHT — die Buttons darunter verschieben sich nicht.
+ */
 @Composable
 private fun ActionIconButton(
     icon: ImageVector,
     description: String,
     onClick: () -> Unit
 ) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier.size(36.dp)
+    var showTooltip by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+
+    Box(
+        modifier = Modifier.size(36.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = {
+                        showTooltip = true
+                        coroutineScope.launch {
+                            delay(1500L)
+                            showTooltip = false
+                        }
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+
+        if (showTooltip) {
+            Popup(
+                alignment = Alignment.TopCenter,
+                offset = IntOffset(0, -44)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    tonalElevation = 8.dp
+                ) {
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

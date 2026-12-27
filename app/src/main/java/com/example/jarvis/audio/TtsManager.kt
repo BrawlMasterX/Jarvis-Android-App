@@ -1,6 +1,8 @@
 package com.example.jarvis.audio
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -52,6 +54,20 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
             isInitialized = true
             val speed = AppSettings.getTtsSpeed(context)
             tts?.setSpeechRate(speed)
+
+            // Route TTS output as AI assistant audio (USAGE_ASSISTANT for API 29+, USAGE_ASSISTANCE_ACCESSIBILITY for older APIs).
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                val usage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    AudioAttributes.USAGE_ASSISTANT
+                } else {
+                    AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY
+                }
+                val audioAttributes = AudioAttributes.Builder()
+                    .setUsage(usage)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                tts?.setAudioAttributes(audioAttributes)
+            }
 
             val savedVoiceName = AppSettings.getTtsVoiceName(context)
             var voiceSet = false

@@ -248,6 +248,7 @@ fun TtsSettingsScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(max = 300.dp)
                             .padding(32.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -259,6 +260,7 @@ fun TtsSettingsScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(max = 300.dp)
                             .padding(32.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -270,44 +272,52 @@ fun TtsSettingsScreen(
                     }
                 }
             } else {
-                items(filteredVoices) { voice ->
-                    val isSelected = voice.name == selectedVoiceName
-                    ElevatedCard(
-                        shape = RoundedCornerShape(16.dp),
+                item {
+                    LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                selectedVoiceName = voice.name
-                                AppSettings.setTtsVoiceName(context, voice.name)
-                                Toast.makeText(context, "Stimme ausgewählt: ${voice.name}", Toast.LENGTH_SHORT).show()
-                            }
+                            .heightIn(max = 300.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = voice.name,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "Sprache: ${voice.locale.displayName} (${voice.locale.toLanguageTag()}) • ${if (voice.isNetworkConnectionRequired) "Online" else "Lokal"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (isSelected) {
-                                RadioButton(
-                                    selected = true,
-                                    onClick = null
-                                )
+                        items(filteredVoices) { voice ->
+                            val isSelected = voice.name == selectedVoiceName
+                            ElevatedCard(
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedVoiceName = voice.name
+                                        AppSettings.setTtsVoiceName(context, voice.name)
+                                        Toast.makeText(context, "Stimme ausgewählt: ${voice.name}", Toast.LENGTH_SHORT).show()
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = voice.name,
+                                            style = MaterialTheme.typography.bodyLarge.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "Sprache: ${voice.locale.displayName} (${voice.locale.toLanguageTag()}) • ${if (voice.isNetworkConnectionRequired) "Online" else "Lokal"}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        RadioButton(
+                                            selected = true,
+                                            onClick = null
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

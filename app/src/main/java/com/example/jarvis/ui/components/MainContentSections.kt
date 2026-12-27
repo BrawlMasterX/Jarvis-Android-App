@@ -601,6 +601,7 @@ fun ChatMessageList(
                     items = chatHistory,
                     key = { it.id }
                 ) { message ->
+                    val isGenerating = isLoading && message.id == chatHistory.lastOrNull()?.id
                     MessageBubble(
                         message = message,
                         onCopy = {},
@@ -608,7 +609,7 @@ fun ChatMessageList(
                         onDelete = { msg -> onDeleteMessage(msg) },
                         onRegenerate = { msg -> onRegenerateMessage(msg) },
                         onContinue = { msg -> onContinueMessage(msg) },
-                        hideActionBar = message.id == continuingMessageId
+                        hideActionBar = message.id == continuingMessageId || isGenerating
                     )
                 }
 
