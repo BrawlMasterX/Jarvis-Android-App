@@ -96,6 +96,7 @@ object ToolRegistry {
             classNames.add("com.example.jarviz.tools.GetTimeTool")
             classNames.add("com.example.jarviz.tools.MathSolveTool")
             classNames.add("com.example.jarviz.tools.UnitConvertTool")
+            classNames.add("com.example.jarviz.tools.RandomIntTool")
 
 
             for (className in classNames) {
@@ -127,6 +128,7 @@ object ToolRegistry {
             registerToolSafely { GetTimeTool() }
             registerToolSafely { MathSolveTool() }
             registerToolSafely { UnitConvertTool() }
+            registerToolSafely { RandomIntTool() }
         }
     }
 
