@@ -64,39 +64,23 @@ import com.example.jarvis.tools.MathEngine
 import com.example.jarvis.data.AttachmentStore
 import com.example.jarvis.util.FileUtil
 
-val CopyIcon = ImageVector.Builder(
-    name = "Copy",
-    defaultWidth = 24.dp,
-    defaultHeight = 24.dp,
-    viewportWidth = 24f,
-    viewportHeight = 24f
-).path {
-    moveTo(16f, 1f)
-    lineTo(4f, 1f)
-    curveTo(2.9f, 1f, 2f, 1.9f, 2f, 3f)
-    lineTo(2f, 17f)
-    horizontalLineTo(4f)
-    lineTo(4f, 3f)
-    horizontalLineTo(16f)
-    lineTo(16f, 1f)
-    close()
-    moveTo(19f, 5f)
-    lineTo(8f, 5f)
-    curveTo(6.9f, 5f, 6f, 5.9f, 6f, 7f)
-    lineTo(6f, 21f)
-    curveTo(6f, 22.1f, 6.9f, 23f, 8f, 23f)
-    horizontalLineTo(19f)
-    curveTo(20.1f, 23f, 21f, 22.1f, 21f, 21f)
-    lineTo(21f, 7f)
-    curveTo(20.1f, 5f, 19.1f, 5f, 19f, 5f)
-    close()
-    moveTo(19f, 21f)
-    horizontalLineTo(8f)
-    lineTo(8f, 7f)
-    horizontalLineTo(19f)
-    lineTo(19f, 21f)
-    close()
-}.build()
+private val TOOL_DISPLAY_NAMES = mapOf(
+    "web:search" to "Websuche",
+    "get:time" to "Uhrzeit-Abfrage",
+    "math:solve" to "Rechnung",
+    "open:url" to "Webseite laden",
+    "fetch:attachment" to "Anhang lesen",
+    "unit:convert" to "Einheiten-Umrechnung",
+    "calendar:add" to "Kalendereintrag-Erstellung",
+    "set:title" to "Titelsetzung"
+)
+
+private fun friendlyToolName(tag: String): String {
+    TOOL_DISPLAY_NAMES[tag]?.let { return it }
+    val last = tag.substringAfterLast(':')
+    return last.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        .ifBlank { tag }
+}
 
 // --- MARKDOWN BLOCK STRUCTURE & PARSER ---
 
@@ -415,9 +399,17 @@ fun MessageBubble(
 
     val displayText = MathEngine.cleanLaTeX(message.text)
     val postText = message.postToolText?.let { MathEngine.cleanLaTeX(it) }
+    val toolCallsCopyText = if (message.toolCalls.isNotEmpty()) {
+        message.toolCalls.joinToString("\n") { record ->
+            "[Werkzeug: ${friendlyToolName(record.tag)}]"
+        }
+    } else null
+
     val fullCopyText = listOfNotNull(
-        message.text.takeIf { it.isNotBlank() },
-        message.postToolText?.takeIf { it.isNotBlank() }
+        message.thinkingText?.takeIf { it.isNotBlank() }?.let { "Denkprozess:\n$it" },
+        displayText.takeIf { it.isNotBlank() },
+        toolCallsCopyText,
+        postText?.takeIf { it.isNotBlank() }
     ).joinToString("\n\n")
 
     val hasToolCalls = !isUser && message.toolCalls.isNotEmpty()
@@ -444,15 +436,7 @@ fun MessageBubble(
             )
         }
 
-        // Dezenter Hinweis aufTool-Calls (ohne rohe Tags/JSON) + Denkprozess
-        if (hasToolCalls) {
-            ToolCallsHint(
-                toolCalls = message.toolCalls,
-                modifier = Modifier.padding(bottom = 2.dp)
-            )
-        }
-
-        if (!isUser) {
+        if (!isUser && !hasToolCalls) {
             ThinkingBlock(message)
         }
 
@@ -551,6 +535,14 @@ fun MessageBubble(
             }
         }
 
+
+        if (hasToolCalls) {
+            ToolCallCard(
+                toolCalls = message.toolCalls,
+                modifier = Modifier.padding(top = 6.dp, bottom = 6.dp)
+            )
+            ThinkingBlock(message)
+        }
 
         if (!isUser && !postText.isNullOrBlank()) {
             Box {
