@@ -6,15 +6,9 @@ import com.example.jarviz.domain.toolcall.ToolCallRecord
 import com.example.jarviz.domain.toolcall.toJsonArray
 import com.example.jarviz.domain.toolcall.toolCallRecordFromJson
 import com.example.jarviz.model.Attachment
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -35,16 +29,6 @@ class SessionManager(private val context: Context) {
 
     private val _sessionsFlow = MutableStateFlow<List<ChatSession>>(emptyList())
     val sessionsFlow: StateFlow<List<ChatSession>> = _sessionsFlow.asStateFlow()
-
-    /**
-     * Eigener Scope für das Persistieren auf Disk: Datei-I/O läuft auf [Dispatchers.IO],
-     * damit kein Save den Main-Thread blockiert. Der In-Memory-State
-     * (cachedSessions / _sessionsFlow) bleibt synchron aktuell.
-     */
-    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    /** Serialisiert parallele Disk-Writes, damit tmp-Datei und Umbenennung sich nicht gegenseitig stören. */
-    private val persistMutex = Mutex()
 
     init {
         _sessionsFlow.value = getSessions()
@@ -94,25 +78,14 @@ class SessionManager(private val context: Context) {
         cachedSessions = sorted
         _sessionsFlow.value = sorted
 
-        // Serialisierung ist reine CPU-Arbeit und bleibt synchron; nur das Datei-I/O
-        // wird in den Persist-Scope (Dispatchers.IO) verlagert.
-        val jsonString: String = try {
+        try {
             val jsonArray = JSONArray()
             for (session in sessions) {
                 jsonArray.put(serializeSession(session))
             }
-            jsonArray.toString()
+            writeSessionsAtomically(jsonArray.toString())
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to serialize sessions", e)
-            return
-        }
-
-        persistScope.launch {
-            try {
-                persistMutex.withLock { writeSessionsAtomically(jsonString) }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to save sessions", e)
-            }
+            Log.e(TAG, "Failed to save sessions", e)
         }
     }
 
