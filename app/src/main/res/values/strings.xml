@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Jarvis</string>
+    <string name="app_name">Jarviz</string>
     <string name="model_status_none">Kein Modell geladen</string>
     <string name="model_status_active">Modell aktiv: %1$s</string>
     <string name="error_message">Fehler: %1$s</string>

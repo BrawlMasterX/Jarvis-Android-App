@@ -6,15 +6,15 @@ plugins {
 }
 
 android {
-    namespace = "com.example.jarvis"
+    namespace = "com.example.jarviz"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.example.jarvis"
+        applicationId = "com.example.jarviz"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = "1.1.2"
+        versionName = "1.1.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

@@ -11,7 +11,7 @@
 #include <sys/stat.h>
 #include "llama.h"
 
-#define LOG_TAG "JarvisNative"
+#define LOG_TAG "JarvizNative"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
@@ -81,7 +81,7 @@ static std::string format_chat_prompt(llama_model* model, const std::string& use
 
     llama_chat_message messages[2];
     messages[0].role = "system";
-    messages[0].content = "Du bist Jarvis, ein hilfsbereiter und intelligenter KI-Assistent. Antworte immer präzise, freundlich und auf Deutsch.";
+    messages[0].content = "Du bist Jarviz, ein hilfsbereiter und intelligenter KI-Assistent. Antworte immer präzise, freundlich und auf Deutsch.";
     messages[1].role = "user";
     messages[1].content = user_prompt.c_str();
 
@@ -97,7 +97,7 @@ static std::string format_chat_prompt(llama_model* model, const std::string& use
     }
 
     // ChatML / Instruct Fallback for models without embedded template
-    return "<|im_start|>system\nDu bist Jarvis, ein hilfsbereiter und intelligenter KI-Assistent. Antworte immer präzise, freundlich und auf Deutsch.<|im_end|>\n"
+    return "<|im_start|>system\nDu bist Jarviz, ein hilfsbereiter und intelligenter KI-Assistent. Antworte immer präzise, freundlich und auf Deutsch.<|im_end|>\n"
            "<|im_start|>user\n" + user_prompt + "<|im_end|>\n"
            "<|im_start|>assistant\n";
 }
@@ -152,7 +152,7 @@ static void add_thinking_logit_bias_if_disabled(
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChat(
+Java_com_example_jarviz_engine_LlamaCppChatEngine_nativeChat(
         JNIEnv* env,
         jobject /* this */,
         jstring modelPath,
@@ -312,7 +312,7 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChat(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
+Java_com_example_jarviz_engine_LlamaCppChatEngine_nativeChatStream(
         JNIEnv* env,
         jobject /* this */,
         jstring modelPath,
@@ -534,7 +534,7 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeChatStream(
 // - processVmHwmKb: hoechster jemals gemessener RAM-Wert (High-Water-Mark)
 // =============================================================================
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeGetMemoryStats(
+Java_com_example_jarviz_engine_LlamaCppChatEngine_nativeGetMemoryStats(
         JNIEnv* env,
         jobject /* this */) {
 
@@ -560,7 +560,7 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeGetMemoryStats(
 // unabhaengig vom ersten Chat (llama_model_load_from_file).
 // =============================================================================
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeEnsureModelLoaded(
+Java_com_example_jarviz_engine_LlamaCppChatEngine_nativeEnsureModelLoaded(
         JNIEnv* env,
         jobject /* this */,
         jstring modelPath) {
@@ -585,7 +585,7 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeEnsureModelLoaded(
 // nativeUnloadModel: gibt das Modell WIRKLICH aus dem RAM frei (llama_model_free).
 // =============================================================================
 extern "C" JNIEXPORT void JNICALL
-Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeUnloadModel(
+Java_com_example_jarviz_engine_LlamaCppChatEngine_nativeUnloadModel(
         JNIEnv* /*env*/, jobject /*this*/) {
 
     std::lock_guard<std::mutex> lock(g_model_mutex);
@@ -593,7 +593,7 @@ Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeUnloadModel(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_example_jarvis_engine_LlamaCppChatEngine_nativeForceUnloadModel(
+Java_com_example_jarviz_engine_LlamaCppChatEngine_nativeForceUnloadModel(
         JNIEnv* /*env*/, jclass /*clazz*/) {
 
     std::lock_guard<std::mutex> lock(g_model_mutex);

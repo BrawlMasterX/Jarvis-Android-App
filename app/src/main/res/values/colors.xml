@@ -3,19 +3,19 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 
-    <!-- JARVIS / High-End Tech Theme -->
-    <color name="jarvis_bg">#1C1C1E</color>           <!-- Deepest space black -->
-    <color name="jarvis_surface">#10141D</color>      <!-- Darker, slightly blueish surface -->
-    <color name="jarvis_surface_variant">#1C232E</color> <!-- Lighter surface for contrast -->
+    <!-- JARVIZ / High-End Tech Theme -->
+    <color name="jarviz_bg">#1C1C1E</color>           <!-- Deepest space black -->
+    <color name="jarviz_surface">#10141D</color>      <!-- Darker, slightly blueish surface -->
+    <color name="jarviz_surface_variant">#1C232E</color> <!-- Lighter surface for contrast -->
 
-    <color name="jarvis_primary">#00F2FF</color>      <!-- Bright Electric Cyan -->
-    <color name="jarvis_primary_glow">#3300F2FF</color> <!-- Semi-transparent glow -->
-    <color name="jarvis_primary_dark">#00B8D4</color>
-    <color name="jarvis_accent">#00F2FF</color>       <!-- Added missing accent color -->
+    <color name="jarviz_primary">#00F2FF</color>      <!-- Bright Electric Cyan -->
+    <color name="jarviz_primary_glow">#3300F2FF</color> <!-- Semi-transparent glow -->
+    <color name="jarviz_primary_dark">#00B8D4</color>
+    <color name="jarviz_accent">#00F2FF</color>       <!-- Added missing accent color -->
 
-    <color name="jarvis_text_main">#E0F7FA</color>    <!-- High contrast cyan-white for text -->
-    <color name="jarvis_text_secondary">#78909C</color> <!-- Muted steel blue for secondary text -->
-    <color name="jarvis_error">#FF5252</color>        <!-- Modern bright red -->
+    <color name="jarviz_text_main">#E0F7FA</color>    <!-- High contrast cyan-white for text -->
+    <color name="jarviz_text_secondary">#78909C</color> <!-- Muted steel blue for secondary text -->
+    <color name="jarviz_error">#FF5252</color>        <!-- Modern bright red -->
 
     <!-- Accents & UI Elements -->
     <color name="glass_overlay">#4D000000</color>    <!-- For glassmorphism effects -->

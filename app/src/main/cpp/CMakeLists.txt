@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22.1)
 
-project("jarvis_native" C CXX)
+project("jarviz_native" C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,15 +29,15 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 add_subdirectory(llama_src/ggml)
 add_subdirectory(llama_src/src)
 
-# Native JNI library for Jarvis
+# Native JNI library for Jarviz
 add_library(
-        jarvis_native
+        jarviz_native
         SHARED
         native-lib.cpp
 )
 
 target_include_directories(
-        jarvis_native
+        jarviz_native
         PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/llama_src/include
         ${CMAKE_CURRENT_SOURCE_DIR}/llama_src/ggml/include
@@ -49,7 +49,7 @@ find_library(
 )
 
 target_link_libraries(
-        jarvis_native
+        jarviz_native
         llama
         ${log-lib}
 )

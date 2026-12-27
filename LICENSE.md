@@ -2,7 +2,7 @@
 
 <div align="center">
 
-**Jarvis** — Ein lokaler KI-Assistent für Android
+**Jarviz** — Ein lokaler KI-Assistent für Android
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-3DDC84?style=for-the-badge)](LICENSE.md)
 [![Third-Party](https://img.shields.io/badge/Third--Party%20Notices-10 listed-blue?style=for-the-badge)](#drittkomponenten--third-party-components)
@@ -51,7 +51,7 @@ SOFTWARE.
 
 ## Drittkomponenten — Third-Party Components
 
-Jarvis nutzt die folgenden Fremd-Bibliotheken und -Komponenten. Die Lizenzen
+Jarviz nutzt die folgenden Fremd-Bibliotheken und -Komponenten. Die Lizenzen
 der Upstream-Projekte bleiben davon unberührt:
 
 | # | Komponente | Version | Lizenz | Quelle |

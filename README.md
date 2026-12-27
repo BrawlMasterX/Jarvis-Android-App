@@ -1,6 +1,6 @@
-# Jarvis
+# Jarviz
 
-Ein lokaler KI-Assistent für Android. Jarvis führt Chat-Gespräche mit Sprachmodellen, die auf deinem Gerät oder in deinem eigenen Netzwerk laufen — ohne Cloud-Zwang, ohne API-Key, ohne Datenverkehr an Dritte, außer du aktivierst ihn bewusst.
+Ein lokaler KI-Assistent für Android. Jarviz führt Chat-Gespräche mit Sprachmodellen, die auf deinem Gerät oder in deinem eigenen Netzwerk laufen — ohne Cloud-Zwang, ohne API-Key, ohne Datenverkehr an Dritte, außer du aktivierst ihn bewusst.
 
 Du bringst dein eigenes Modell mit: eine `.gguf`-Datei aufs Gerät legen, einen Ollama-Server im LAN verwenden oder das systeminterne Gemini Nano über AICore nutzen. Dazu kommt ein Tool-Calling-System, mit dem das Modell wirklich handeln kann — rechnen, Einheiten konvertieren, im Internet suchen, Seiten lesen, deine Anhänge durchsuchen.
 
@@ -45,7 +45,7 @@ Pro Modell stellbar: eigener Anzeigename, Beschreibung, ob es Datei-Anhänge, Bi
 - Anhänge liegen im internen App-Storage (`filesDir/attachments/<sessionId>/`), Weichlimit 20 MB pro Datei; die Session-JSON hält nur Metadaten und einen gekürzten Textextrakt
 
 ### Tool-Calling
-Das Modell kann Werkzeuge aufrufen, und Jarvis führt sie aus und gibt das Ergebnis zurück in den Gesprächskontext. Eingebaut sind sechs Tools:
+Das Modell kann Werkzeuge aufrufen, und Jarviz führt sie aus und gibt das Ergebnis zurück in den Gesprächskontext. Eingebaut sind sechs Tools:
 
 | Tool | Tag | Was es kann |
 |---|---|---|
@@ -86,7 +86,7 @@ Das interessanteste Stück der App, weil es die einzige Engine ohne eigenes Mode
 | Thinking | je nach Modell | nicht verfügbar |
 - Verfügbarkeit | hängt nur von deinem Gerät | hängt vom Systemdienst ab
 
-**Wie Jarvis es anschließt:** Die Engine baut keine Prompt-Strings, sondern echte `GenerateContentRequest`-Objekte:
+**Wie Jarviz es anschließt:** Die Engine baut keine Prompt-Strings, sondern echte `GenerateContentRequest`-Objekte:
 
 - System-Nachrichten → `systemInstruction`
 - frühere KI-Antworten → `Content(role = MODEL)`
@@ -165,8 +165,8 @@ Der native Teil ist für `arm64-v8a` mit `-O3 -march=armv8.2-a+dotprod+fp16` üb
 
 **Bauen**
 ```bash
-git clone https://github.com/BrawlMasterX/Jarvis-Android-App.git
-cd Jarvis-Android-App
+git clone https://github.com/BrawlMasterX/Jarviz-Android-App.git
+cd Jarviz-Android-App
 ./gradlew assembleDebug
 ```
 
@@ -190,7 +190,7 @@ app/src/main/
 │   ├── llama_src/            vendored llama.cpp + ggml (Native-Inferenz)
 │   ├── native-lib.cpp        JNI-Brücke
 │   └── CMakeLists.txt
-├── java/com/example/jarvis/
+├── java/com/example/Jarviz/
 │   ├── engine/               ChatEngine-Implementierungen pro Modellquelle
 │   ├── domain/usecase/       Geschäftslogik und Orchestrierung
 │   ├── tools/                Tool-Interface, Registry, Parser, konkrete Tools
@@ -206,10 +206,10 @@ app/src/main/
 
 ## Eigene Tools hinzufügen
 
-Ein Tool ist eine einzige Kotlin-Datei im Package `com.example.jarvis.tools`:
+Ein Tool ist eine einzige Kotlin-Datei im Package `com.example.Jarviz.tools`:
 
 ```kotlin
-package com.example.jarvis.tools
+package com.example.Jarviz.tools
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
