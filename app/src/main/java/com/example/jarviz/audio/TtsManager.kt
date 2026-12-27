@@ -23,6 +23,10 @@ enum class TtsLanguage(val label: String, val locale: Locale) {
 class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var isInitialized = false
+    // Merkt, wenn eine (Ne-)Initialisierung dauerhaft fehlschlägt — dann erzwingt
+    // speak() beim nächsten Aufruf einen Re-Init-Versuch statt pendingText nur
+    // unbegrenzt anzufüllen (stiller Ausfall).
+    private var initFailed = false
     private var pendingText: String? = null
     private var pendingMessageId: String? = null
 
@@ -92,6 +96,9 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
             }
         } else {
             Log.e("TtsManager", "TTS initialization failed with status: $status")
+            // Fehlerzustand merken: speak() stößt beim nächsten Aufruf einen
+            // Re-Init-Versuch an, damit TTS nicht still ausfällt.
+            initFailed = true
         }
     }
 
@@ -101,7 +108,13 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
         if (!isInitialized || ttsInstance == null) {
             pendingText = text
             pendingMessageId = messageId
-            if (ttsInstance == null) {
+            if (ttsInstance == null || initFailed) {
+                // (Re-)Init anstoßen: entweder existiert keine Instanz oder die
+                // vorherige Initialisierung ist dauerhaft fehlgeschlagen.
+                if (initFailed) {
+                    runCatching { ttsInstance?.shutdown() }
+                    initFailed = false
+                }
                 try {
                     tts = TextToSpeech(context.applicationContext, this).apply {
                         setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -117,7 +130,9 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
                             }
                         })
                     }
-                } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    initFailed = true
+                }
             }
             return
         }

@@ -87,6 +87,13 @@ class SpeechToTextManager(private val context: Context) {
     }
 
     fun checkAndPrepareModel(onReady: () -> Unit) {
+        // Wenn initRecognizer() fehlgeschlagen ist, wäre speechRecognizer null und
+        // checkRecognitionSupport ein stiller No-Op → State würde dauerhaft hängen.
+        // Daher explizit in den Error-State wechseln und früh returnen.
+        if (speechRecognizer == null) {
+            _state.value = SttState.Error("Spracherkennung wurde nicht erfolgreich initialisiert.")
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "de-DE")
@@ -151,6 +158,12 @@ class SpeechToTextManager(private val context: Context) {
     }
 
     fun startListening() {
+        // Stilles Scheitern vermeiden: ohne Recognizer (init fehlgeschlagen) den
+        // Fehlerzustand melden statt eines No-Ops.
+        if (speechRecognizer == null) {
+            _state.value = SttState.Error("Spracherkennung wurde nicht erfolgreich initialisiert.")
+            return
+        }
         checkAndPrepareModel {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

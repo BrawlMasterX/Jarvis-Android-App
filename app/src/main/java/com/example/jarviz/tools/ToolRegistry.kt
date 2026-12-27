@@ -4,6 +4,7 @@ import android.util.Log
 import java.io.File
 import java.net.URL
 import java.util.Enumeration
+import java.util.concurrent.ConcurrentHashMap
 import java.util.jar.JarFile
 
 /**
@@ -13,7 +14,9 @@ import java.util.jar.JarFile
  */
 object ToolRegistry {
     private const val TAG = "ToolRegistry"
-    private val tools = mutableMapOf<String, Tool>()
+    // Thread-sichere Registry: Tools können aus verschiedenen Coroutines/Threads
+    // registriert und gelesen werden (Discovery + Laufzeit-Zugriffe).
+    private val tools = ConcurrentHashMap<String, Tool>()
     private val stateTags = mutableSetOf<String>()
 
     init {

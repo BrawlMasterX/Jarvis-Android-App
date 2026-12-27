@@ -36,7 +36,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.jarviz.audio.VoskLanguage
 import com.example.jarviz.audio.VoskModelProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -55,6 +57,17 @@ fun VoskSettingsContent(context: Context) {
 
     LaunchedEffect(Unit) {
         VoskModelProvider.refreshInstalled(context)
+    }
+
+    // Dateigrößen brauchen Datei-IO (walkTopDown) — das darf NICHT während der
+    // Composition auf dem Main-Thread laufen. Werte daher in einer Coroutine laden
+    // und im Composition-State cachen (neu bei jedem Wechsel der Installations-Zustände).
+    var installedSizes by remember { mutableStateOf(emptyMap<VoskLanguage, Long>()) }
+
+    LaunchedEffect(installedStates) {
+        installedSizes = withContext(Dispatchers.IO) {
+            VoskLanguage.entries.associateWith { VoskModelProvider.installedSizeBytes(context, it) }
+        }
     }
 
     Column {
@@ -97,7 +110,7 @@ fun VoskSettingsContent(context: Context) {
                                     )
                                 }
                                 installed -> {
-                                    val mb = VoskModelProvider.installedSizeBytes(context, language) / (1024.0 * 1024.0)
+                                    val mb = (installedSizes[language] ?: 0L) / (1024.0 * 1024.0)
                                     Text(
                                         String.format(Locale.GERMANY, "Installiert (%.0f MB)", mb),
                                         style = MaterialTheme.typography.bodySmall,

@@ -47,6 +47,13 @@ object AudioFileTranscriber {
         val summary: String,
     )
 
+    /**
+     * Blockierende Synchro-Brücke für nicht-suspendende Aufrufer (z. B.
+     * AttachmentStore.readTextFromFile). ACHTUNG: runBlocking blockiert den
+     * Aufrufer-Thread — wer diese Methode vom Main-Thread aufruft, riskiert eine
+     * ANR-Gefahr (Datei-IO + Vosk-Transkription). Suspendende Aufrufer sollten
+     * unbedingt [getAudioInfo] oder [transcribeAndGetSummary] verwenden.
+     */
     fun getAudioInfoSync(context: Context, file: File): AudioInfo = runBlocking {
         getAudioInfo(context, file)
     }
@@ -60,16 +67,21 @@ object AudioFileTranscriber {
         var title: String? = null
         var artist: String? = null
 
+        var retriever: MediaMetadataRetriever? = null
         try {
-            MediaMetadataRetriever().apply {
+            retriever = MediaMetadataRetriever().apply {
                 setDataSource(file.absolutePath)
                 durationMs = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                 title = extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
                 artist = extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                release()
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to extract metadata for ${file.name}", e)
+        } finally {
+            // Release garantiert auch bei Exception (kein nativer Retriever-Leak).
+            try {
+                retriever?.release()
+            } catch (_: Exception) {}
         }
 
         val sec = durationMs / 1000

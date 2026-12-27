@@ -105,10 +105,15 @@ object VoskModelProvider {
 
     /** Entfernt das Modell der Sprache vollständig und verwirft den Cache. */
     suspend fun deleteModel(context: Context, language: VoskLanguage) = withContext(Dispatchers.IO) {
-        if (cachedModelLanguage == language) {
-            runCatching { cachedModel?.close() }
-            cachedModel = null
-            cachedModelLanguage = null
+        // Gleicher Monitor wie in getModel(): Close + Cache-Invalidierung müssen
+        // atomar gegen paralleles Laden erfolgen (sonst Use-after-Free auf dem
+        // nativen Model, wenn parallel zur Deinstallation transkribiert wird).
+        synchronized(this@VoskModelProvider) {
+            if (cachedModelLanguage == language) {
+                runCatching { cachedModel?.close() }
+                cachedModel = null
+                cachedModelLanguage = null
+            }
         }
         modelDir(context, language).deleteRecursively()
         File(context.filesDir, "vosk/${language.zipName}").delete()
@@ -123,8 +128,10 @@ object VoskModelProvider {
      * wenn das Modell nicht installiert ist (Nutzer muss es in den Einstellungen laden).
      */
     fun getModel(context: Context, language: VoskLanguage): Model {
-        val cached = cachedModel
-        if (cached != null && cachedModelLanguage == language) return cached
+        // Kein Fast-Path außerhalb der Synchronisation: cachedModel und
+        // cachedModelLanguage sind zwei getrennte @Volatile-Felder; parallel könnte
+        // deleteModel() das native Model closen → Use-after-Free. Check + Return
+        // laufen deshalb vollständig unter demselben Monitor wie deleteModel().
         synchronized(this) {
             if (cachedModel != null && cachedModelLanguage == language) return cachedModel!!
             val dir = modelDir(context, language)
@@ -234,6 +241,14 @@ object VoskModelProvider {
                 val relative = name.substringAfter('/', "")
                 if (relative.isNotBlank()) {
                     val out = File(targetDir, relative)
+                    // Zip-Slip-Schutz: sicherstellen, dass das Ziel des Entries
+                    // tatsächlich innerhalb von targetDir liegt, sonst Entry werfen.
+                    if (!out.canonicalPath.startsWith(targetDir.canonicalPath + File.separator)) {
+                        Log.w(TAG, "Zip-Slip Entry verworfen: $name")
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                        continue
+                    }
                     if (entry.isDirectory) {
                         out.mkdirs()
                     } else {

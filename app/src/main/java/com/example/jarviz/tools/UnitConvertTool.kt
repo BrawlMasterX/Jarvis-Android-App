@@ -10,7 +10,7 @@ import java.math.RoundingMode
 
 /**
  * Erweitertes Tool <unit:convert>: Konvertiert physikalische Größen, Einheiten,
- * Gewicht, Länge, Volumen, Temperatur, Datenmenge und Geschwindigkeit.
+ * Gewicht, Länge, Volumen, Temperatur, Zeit, Datenmenge und Geschwindigkeit.
  */
 class UnitConvertTool : Tool {
 
@@ -154,11 +154,14 @@ class UnitConvertTool : Tool {
             return format(res)
         }
 
-        // 4. Temperatur
+        // 4. Temperatur (inkl. K→F/F→K über Celsius als Zwischenschritt)
         if (src in setOf("c", "celsius") && dst in setOf("f", "fahrenheit")) return format(value * 9.0 / 5.0 + 32.0)
         if (src in setOf("f", "fahrenheit") && dst in setOf("c", "celsius")) return format((value - 32.0) * 5.0 / 9.0)
         if (src in setOf("c", "celsius") && dst in setOf("k", "kelvin")) return format(value + 273.15)
         if (src in setOf("k", "kelvin") && dst in setOf("c", "celsius")) return format(value - 273.15)
+        // K ↔ F: 0 K = -273.15 °F; Steigung F/K = 9/5.
+        if (src in setOf("k", "kelvin") && dst in setOf("f", "fahrenheit")) return format((value - 273.15) * 9.0 / 5.0 + 32.0)
+        if (src in setOf("f", "fahrenheit") && dst in setOf("k", "kelvin")) return format((value - 32.0) * 5.0 / 9.0 + 273.15)
 
         // 5. Geschwindigkeit -> m/s
         val ms = when (src) {
@@ -173,6 +176,46 @@ class UnitConvertTool : Tool {
                 "km/h" -> ms * 3.6
                 "mph" -> ms / 0.44704
                 else -> throw IllegalArgumentException("Unbekannte Zieleinheit '$dst' für Geschwindigkeit")
+            }
+            return format(res)
+        }
+
+        // 6. Zeit -> Sekunden (einfache Faktormatrix, SI-Basis sekunde)
+        val sec = when (src) {
+            "s", "sek", "sekunde", "sekunden", "sec", "second", "seconds" -> value
+            "min", "minute", "minuten" -> value * 60.0
+            "h", "stunde", "stunden", "hour", "hours" -> value * 3600.0
+            "d", "tag", "tage", "day", "days" -> value * 86400.0
+            else -> null
+        }
+        if (sec != null) {
+            val res = when (dst) {
+                "s", "sek", "sekunde", "sekunden", "sec", "second", "seconds" -> sec
+                "min", "minute", "minuten" -> sec / 60.0
+                "h", "stunde", "stunden", "hour", "hours" -> sec / 3600.0
+                "d", "tag", "tage", "day", "days" -> sec / 86400.0
+                else -> throw IllegalArgumentException("Unbekannte Zieleinheit '$dst' für Zeit")
+            }
+            return format(res)
+        }
+
+        // 7. Datenmenge -> Bytes (binär, 1024-basiert, wie im promptRules versprochen)
+        val bytes = when (src) {
+            "b", "byte", "bytes" -> value
+            "kb", "kbyte", "kilobyte" -> value * 1024.0
+            "mb", "mbyte", "megabyte" -> value * 1024.0 * 1024.0
+            "gb", "gbyte", "gigabyte" -> value * 1024.0 * 1024.0 * 1024.0
+            "tb", "tbyte", "terabyte" -> value * 1024.0 * 1024.0 * 1024.0 * 1024.0
+            else -> null
+        }
+        if (bytes != null) {
+            val res = when (dst) {
+                "b", "byte", "bytes" -> bytes
+                "kb", "kbyte", "kilobyte" -> bytes / 1024.0
+                "mb", "mbyte", "megabyte" -> bytes / (1024.0 * 1024.0)
+                "gb", "gbyte", "gigabyte" -> bytes / (1024.0 * 1024.0 * 1024.0)
+                "tb", "tbyte", "terabyte" -> bytes / (1024.0 * 1024.0 * 1024.0 * 1024.0)
+                else -> throw IllegalArgumentException("Unbekannte Zieleinheit '$dst' für Datenmenge")
             }
             return format(res)
         }

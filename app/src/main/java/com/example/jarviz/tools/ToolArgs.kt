@@ -102,6 +102,6 @@ object ToolArgs {
      */
     fun invalidArgsFeedback(tag: String): String =
         "FEHLER: Der Aufruf <$tag> enthielt ungueltige Argumente (kein gueltiges JSON mit Text-Wert). " +
-        "Erwartetes Format: <$tag>{\"${'$'}{CANONICAL_KEY}\":\"...\"}</$tag>. " +
+        "Erwartetes Format: <$tag>{\"$CANONICAL_KEY\":\"...\"}</$tag>. " +
         "Korrigiere das JSON exakt in diesem Format und wiederhole den Aufruf."
 }

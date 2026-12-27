@@ -50,13 +50,18 @@ class LlamaCppChatEngine(
     }
 
     override suspend fun generateResponse(messages: List<ChatMessage>): String = withContext(Dispatchers.IO) {
+        // Konsistent zu OllamaChatEngine: Exception loggen und erneut werfen —
+        // Fehler sollen nicht als normaler Antwort-String "Error: ..." in den
+        // Chatverlauf einfließen. Der einzige Produktions-Caller (ModelManager.chat,
+        // app/src/main/java/com/example/jarviz/ModelManager.kt) fängt die Exception
+        // bereits mit try/catch ab und formatiert sie dort.
         try {
             val prompt = constructPrompt(messages)
             val thinkingActive = ThinkModeState.modelSupportsThinking && ThinkModeState.thinkModeActive
             nativeChat(modelPath, prompt, disableThinking = !thinkingActive)
         } catch (e: Exception) {
             Log.e(TAG, "Error during native chat", e)
-            "Error: ${e.message}"
+            throw e
         }
     }
 
@@ -92,6 +97,14 @@ class LlamaCppChatEngine(
 
         awaitClose {
             // Cleanup on cancellation
+            // TODO: Blockierender JNI-Call (nativeChatStream) kann bei Collector-
+            // Abbruch nicht unterbrochen werden. Pruefung der nativen Schicht
+            // (app/src/main/cpp/native-lib.cpp): Es existiert KEIN Abort-/Interrupt-
+            // Mechanismus (kein Cancellation-Token, keine Interrupt-faehige Warte-
+            // schleife). Daher kann hier nur abgelehnt werden — keine erfundene
+            // Native-API. Sobald die Native-Schicht einen Abort liefert (z. B.
+            // nativeAbortChatStream() mit Atomic-Flag in der Generationsschleife),
+            // ihn hier aufrufen.
         }
     }.flowOn(Dispatchers.IO)
 

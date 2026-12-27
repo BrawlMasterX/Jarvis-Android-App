@@ -55,6 +55,9 @@ object ChatTitleGenerator {
             } else {
                 Result.failure(IllegalStateException("Konnte keinen gültigen Titel erzeugen."))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Externe Cancelierung niemals verschlucken — propagieren.
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Titel-Generierung fehlgeschlagen: ${e.message}", e)
             Result.failure(e)

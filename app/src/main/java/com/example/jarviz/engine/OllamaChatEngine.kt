@@ -3,7 +3,9 @@ package com.example.jarviz.engine
 import android.util.Log
 import com.example.jarviz.ChatMessage
 import com.example.jarviz.tools.ThinkModeState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
@@ -20,6 +22,7 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
 import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicReference
 
 data class OllamaLoadedModelDetails(
     val name: String,
@@ -378,7 +381,8 @@ class OllamaChatEngine(
     private suspend fun performChatRequest(
         messages: List<ChatMessage>,
         effectiveModel: String,
-        onEvent: (ChatStreamEvent) -> Unit
+        activeConnection: AtomicReference<HttpURLConnection?>? = null,
+        onEvent: suspend (ChatStreamEvent) -> Unit
     ): Unit = withContext(Dispatchers.IO) {
         val candidates = getCandidateUrls()
         var lastException: Exception? = null
@@ -392,6 +396,7 @@ class OllamaChatEngine(
                 val payload = buildJsonPayload(messages, stream = true, effectiveModel, isGenerateEndpoint = isGenerate, endpointUrl = candidateUrl)
 
                 connection = openConnection(candidateUrl)
+                activeConnection?.set(connection)
                 connection.outputStream.use { os ->
                     os.write(payload.toString().toByteArray(Charsets.UTF_8))
                     os.flush()
@@ -429,6 +434,7 @@ class OllamaChatEngine(
                 }
             } finally {
                 connection?.disconnect()
+                activeConnection?.set(null)
             }
         }
 
@@ -453,13 +459,24 @@ class OllamaChatEngine(
     }
 
     override fun generateResponseStream(messages: List<ChatMessage>): Flow<ChatStreamEvent> = callbackFlow {
+        // Halte die aktuelle HTTP-Verbindung, damit awaitClose {} sie bei Collector-
+        // Abbruch schließen kann (ein blockierter readLine würde sonst die IO-Session
+        // bis zum Server-Ende blockieren).
+        val activeConnection = AtomicReference<HttpURLConnection?>(null)
         try {
-            performChatRequest(messages, resolveEffectiveModel()) { event ->
-                trySend(event)
+            performChatRequest(messages, resolveEffectiveModel(), activeConnection) { event ->
+                // Suspending send() statt trySend(): bei langsamem Collector werden
+                // keine Events still verworfen (Rückgabe wird nicht mehr ignoriert).
+                send(event)
             }
             close()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             close(e)
+        }
+        awaitClose {
+            activeConnection.get()?.disconnect()
         }
     }.flowOn(Dispatchers.IO)
 
@@ -735,7 +752,10 @@ class OllamaChatEngine(
         if (t == l) return true
         if ("$t:latest" == l) return true
         if (t == "$l:latest") return true
-        if (t.substringBefore(":") == l.substringBefore(":")) return true
+        // Tag-Vergleich nur, wenn eine Seite OHNE Tag ist: haben beide Seiten einen Tag,
+        // gilt exakter Vergleich (llama3:8b darf nicht auf llama3:70b matchen).
+        if (t.substringBefore(":") == l.substringBefore(":") &&
+            (!t.contains(":") || !l.contains(":"))) return true
         return false
     }
 

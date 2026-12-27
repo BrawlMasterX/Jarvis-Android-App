@@ -96,15 +96,34 @@ object AppSettings {
 
     /** Genehmigung pro Sicherheitsstufe: Beim Nachfragen oder Immer erlauben (Standard: ASK). */
     fun getToolApprovalMode(context: Context, level: com.example.jarviz.tools.ToolSecurityLevel): com.example.jarviz.tools.ToolApprovalMode {
+        // all[] statt getString/getInt: legacy-Werte können als Int persistiert sein.
         val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_TOOL_APPROVAL_PREFIX + level.level, com.example.jarviz.tools.ToolApprovalMode.ASK.ordinal)
-        return com.example.jarviz.tools.ToolApprovalMode.entries.getOrElse(stored) { com.example.jarviz.tools.ToolApprovalMode.ASK }
+            .all[KEY_TOOL_APPROVAL_PREFIX + level.level]
+        return when (stored) {
+            // Neues Format: Enum-Name (stabil gegenüber Umbestellung des Enums).
+            is String -> parseToolApprovalMode(stored)
+            // Altformat: ordinal() — nach Umbestellung des Enums evtl. falsche Stufe,
+            // aber der beste verfügbare Fallback für bestehende Installationen.
+            is Int -> com.example.jarviz.tools.ToolApprovalMode.entries.getOrElse(stored) { com.example.jarviz.tools.ToolApprovalMode.ASK }
+            else -> com.example.jarviz.tools.ToolApprovalMode.ASK
+        }
+    }
+
+    /** Gespeicherte ToolApprovalMode-Rohdaten parsen (Fallback ASK). */
+    private fun parseToolApprovalMode(raw: String): com.example.jarviz.tools.ToolApprovalMode {
+        // Gespeicherter Wert ist nur eine Ziffer → Altformat (ordinal) verwenden.
+        val byOrdinal = raw.toIntOrNull()?.let { ordinal ->
+            com.example.jarviz.tools.ToolApprovalMode.entries.getOrNull(ordinal)
+        }
+        return byOrdinal
+            ?: runCatching { com.example.jarviz.tools.ToolApprovalMode.valueOf(raw) }.getOrNull()
+            ?: com.example.jarviz.tools.ToolApprovalMode.ASK
     }
 
     fun setToolApprovalMode(context: Context, level: com.example.jarviz.tools.ToolSecurityLevel, mode: com.example.jarviz.tools.ToolApprovalMode) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_TOOL_APPROVAL_PREFIX + level.level, mode.ordinal)
+            .putString(KEY_TOOL_APPROVAL_PREFIX + level.level, mode.name)
             .apply()
     }
 }

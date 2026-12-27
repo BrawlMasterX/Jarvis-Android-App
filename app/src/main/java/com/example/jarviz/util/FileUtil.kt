@@ -28,8 +28,8 @@ object FileUtil {
         fileName: String,
         onProgress: ((Float) -> Unit)? = null
     ): File? {
+        val destinationFile = File(context.filesDir, fileName)
         return try {
-            val destinationFile = File(context.filesDir, fileName)
             // Elternordner sicher anlegen — sonst schlägt der allererste
             // Datei-Import fehl, wenn filesDir/attachments/<sessionId>/ noch
             // nicht existiert (FileNotFound-Bug beim Datei-Upload).
@@ -69,6 +69,9 @@ object FileUtil {
             destinationFile
         } catch (e: Exception) {
             Log.e(TAG, "Failed to copy file from $uri to internal storage", e)
+            // Halbe/inkonsistente Zieldatei nicht zurücklassen — der Aufrufer
+            // bekommt sonst eine "erfolgreiche" Datei, die nie vollständig geschrieben wurde.
+            runCatching { if (destinationFile.exists()) destinationFile.delete() }
             null
         }
     }

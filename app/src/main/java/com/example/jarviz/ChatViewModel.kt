@@ -347,6 +347,13 @@ class ChatViewModel @Inject constructor(
         _uiState.update { it.copy(activeSession = session) }
     }
 
+    /** Löscht die gegebenen Anhänge vom Disk (analog zur deleteMessage-Logik). */
+    private fun deleteAttachmentsOf(sessionId: String, attachments: List<Attachment>) {
+        attachments.forEach { attachment ->
+            AttachmentStore.deleteAttachment(appContext, sessionId, attachment)
+        }
+    }
+
     fun deleteMessage(messageId: String, onSessionUpdated: () -> Unit = {}) {
         val currentSession = _uiState.value.activeSession ?: return
         synchronized(currentSession.messages) {
@@ -394,12 +401,20 @@ class ChatViewModel @Inject constructor(
             if (index == -1) return@synchronized
 
             // Truncate messages after this point
+            // Anhänge der gekappten Nachrichten vor dem Entfernen vom Disk löschen (Leak-Schutz, analog deleteMessage).
+            deleteAttachmentsOf(
+                currentSession.id,
+                currentSession.messages.subList(index + 1, currentSession.messages.size).flatMap { it.attachments }
+            )
             while (currentSession.messages.size > index + 1) {
                 currentSession.messages.removeAt(currentSession.messages.size - 1)
             }
 
             // Update user message text and attachments
             val oldMsg = currentSession.messages[index]
+            // Alte Anhänge, die nicht in die neue Liste übernommen werden, vom Disk löschen.
+            val keptFileNames = newAttachments.map { it.fileName }.toSet()
+            deleteAttachmentsOf(currentSession.id, oldMsg.attachments.filter { it.fileName !in keptFileNames })
             currentSession.messages[index] = oldMsg.copy(text = newText, attachments = newAttachments)
         }
 
@@ -444,6 +459,12 @@ class ChatViewModel @Inject constructor(
 
             if (userIndex >= 0) {
                 promptToReRun = currentSession.messages[userIndex].text
+                // Anhänge der entfernten Nachrichten vor dem Truncate vom Disk löschen
+                // (Leak-Schutz, analog deleteMessage).
+                deleteAttachmentsOf(
+                    currentSession.id,
+                    currentSession.messages.subList(userIndex, currentSession.messages.size).flatMap { it.attachments }
+                )
                 // Truncate everything from userIndex onwards
                 while (currentSession.messages.size > userIndex) {
                     currentSession.messages.removeAt(currentSession.messages.size - 1)
@@ -530,7 +551,10 @@ class ChatViewModel @Inject constructor(
             if (currentSession != null) {
                 synchronized(currentSession.messages) {
                     if (currentSession.messages.isNotEmpty() && currentSession.messages.last().isUser) {
-                        currentSession.messages.removeAt(currentSession.messages.size - 1)
+                        val removedMsg = currentSession.messages.removeAt(currentSession.messages.size - 1)
+                        // Anhänge der entfernten Nutzernachricht vom Disk löschen
+                        // (Leak-Schutz, analog deleteMessage).
+                        deleteAttachmentsOf(currentSession.id, removedMsg.attachments)
                     }
                 }
             }
@@ -541,6 +565,9 @@ class ChatViewModel @Inject constructor(
     override fun onCleared() {
         super.onCleared()
         stopGeneration()
-        modelManager.shutdown()
+        // Hinweis: modelManager.shutdown() wird bewusst NICHT aufgerufen — der
+        // ModelManager ist @Singleton (prozessweit) und sein Scope versorgt
+        // Ollama-Polling, Preload und Inaktivitäts-Timer. Ein Shutdown hier
+        // würde diese dauerhaft töten, sobald das ViewModel zerstört wird.
     }
 }

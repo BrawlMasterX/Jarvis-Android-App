@@ -40,7 +40,40 @@ object OcrHelper {
 
     /** Convenience: Datei dekodieren → OCR. Leerer String, wenn die Datei kein lesbares Bild ist. */
     suspend fun extractTextFromFile(file: File): String {
-        val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return ""
+        val bitmap = decodeFileDownsampled(file) ?: return ""
         return extractText(bitmap)
+    }
+
+    /** Maximale Bildkante für die OCR-Dekodierung (px) — schützt vor OOM bei riesigen Fotos. */
+    private const val OCR_MAX_DIMENSION = 2048
+
+    /**
+     * Dekodiert eine Datei mit Downsampling (inJustDecodeBounds + inSampleSize),
+     * analog zum Muster in data/AttachmentStore.decodeBitmapSafely, damit ein
+     * Megapixel-Foto nicht den Heap sprengt (OOM-Risiko bei decodeFile raw).
+     * Liefert null, wenn die Datei kein lesbares Bild ist.
+     */
+    private fun decodeFileDownsampled(file: File): Bitmap? {
+        return try {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, options)
+            val w = options.outWidth
+            val h = options.outHeight
+            if (w <= 0 || h <= 0) return null
+
+            var sampleSize = 1
+            var currentW = w
+            var currentH = h
+            while (currentW > OCR_MAX_DIMENSION || currentH > OCR_MAX_DIMENSION) {
+                currentW /= 2
+                currentH /= 2
+                sampleSize *= 2
+            }
+
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeFile(file.absolutePath, decodeOptions)
+        } catch (_: Exception) {
+            null
+        }
     }
 }

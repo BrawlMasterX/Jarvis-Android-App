@@ -520,12 +520,13 @@ class SendMessageUseCase @Inject constructor(
             currentSession.messages.toList()
         }
 
-        // Ziel-Nachricht prüfen
-        val targetIndex = synchronized(currentSession.messages) {
-            currentSession.messages.indexOfFirst { it.id == aiMessageId && !it.isUser }
+        // Ziel-Nachricht prüfen: Suche UND Zugriff müssen im selben synchronisierten
+        // Block erfolgen (die Liste kann sich dazwischen ändern → IOOBE-Race).
+        val targetMsg = synchronized(currentSession.messages) {
+            val targetIndex = currentSession.messages.indexOfFirst { it.id == aiMessageId && !it.isUser }
+            if (targetIndex == -1) null else currentSession.messages[targetIndex]
         }
-        if (targetIndex == -1) return
-        val targetMsg = synchronized(currentSession.messages) { currentSession.messages[targetIndex] }
+        if (targetMsg == null) return
 
         // Sichtbarer (bereits generierter) Teil der unterbrochenen Antwort
         val baseText = listOfNotNull(
@@ -709,8 +710,10 @@ class SendMessageUseCase @Inject constructor(
                                 }.trim()
                                 if (text.isNotBlank()) {
                                     val capped = text.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
-                                    fileTexts.add("[📄 PDF \"${att.originalName}\":]\n$capped")
-                                    fileBudget -= capped.length
+                                    if (capped.isNotEmpty()) {
+                                        fileTexts.add("[📄 PDF \"${att.originalName}\":]\n$capped")
+                                        fileBudget = (fileBudget - capped.length).coerceAtLeast(0)
+                                    }
                                 }
                             }
                         }
@@ -721,8 +724,10 @@ class SendMessageUseCase @Inject constructor(
                                     com.example.jarviz.audio.AudioFileTranscriber.transcribeAndGetSummary(context, audioFile)
                                 }
                                 val capped = audioSummary.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
-                                fileTexts.add(capped)
-                                fileBudget -= capped.length
+                                if (capped.isNotEmpty()) {
+                                    fileTexts.add(capped)
+                                    fileBudget = (fileBudget - capped.length).coerceAtLeast(0)
+                                }
                             }
                         }
                         else -> {
@@ -733,7 +738,7 @@ class SendMessageUseCase @Inject constructor(
                                 } else {
                                     fileTexts.add("[📄 Datei \"${att.originalName}\":]\n$extract")
                                 }
-                                fileBudget -= extract.length
+                                fileBudget = (fileBudget - extract.length).coerceAtLeast(0)
                             }
                         }
                     }
@@ -767,8 +772,10 @@ class SendMessageUseCase @Inject constructor(
                             val ocrText = if (file != null) OcrHelper.extractTextFromFile(file).trim() else ""
                             if (ocrText.isNotBlank()) {
                                 val capped = ocrText.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
-                                inlineTexts.add("[📷 Foto \"${att.originalName}\" (OCR-Text):]\n$capped")
-                                fileBudget -= capped.length
+                                if (capped.isNotEmpty()) {
+                                    inlineTexts.add("[📷 Foto \"${att.originalName}\" (OCR-Text):]\n$capped")
+                                    fileBudget = (fileBudget - capped.length).coerceAtLeast(0)
+                                }
                             } else {
                                 inlineTexts.add("[📷 Angehängtes Foto \"${att.originalName}\": kein Text erkannt]")
                             }
@@ -781,8 +788,10 @@ class SendMessageUseCase @Inject constructor(
                                 val embedded = withContext(Dispatchers.IO) { PdfProcessor.extractEmbeddedText(pdfFile) }
                                 if (PdfProcessor.hasUsableEmbeddedText(embedded)) {
                                     val capped = embedded.trim().take(minOf(MAX_CHARS_PER_FILE, fileBudget))
-                                    inlineTexts.add("[📄 PDF \"${att.originalName}\":]\n$capped")
-                                    fileBudget -= capped.length
+                                    if (capped.isNotEmpty()) {
+                                        inlineTexts.add("[📄 PDF \"${att.originalName}\":]\n$capped")
+                                        fileBudget = (fileBudget - capped.length).coerceAtLeast(0)
+                                    }
                                 } else if (supportsVision) {
                                     // Scan-PDF: echte Seiten als JPEG-Base64-Bilder (erste 10 Seiten)
                                     val pages = withContext(Dispatchers.IO) { PdfProcessor.renderPagesAsImages(pdfFile) }
@@ -792,8 +801,10 @@ class SendMessageUseCase @Inject constructor(
                                     val text = withContext(Dispatchers.IO) { PdfProcessor.extractTextFromPdf(pdfFile) }.trim()
                                     if (text.isNotBlank()) {
                                         val capped = text.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
-                                        inlineTexts.add("[📄 PDF \"${att.originalName}\" (OCR):]\n$capped")
-                                        fileBudget -= capped.length
+                                        if (capped.isNotEmpty()) {
+                                            inlineTexts.add("[📄 PDF \"${att.originalName}\" (OCR):]\n$capped")
+                                            fileBudget = (fileBudget - capped.length).coerceAtLeast(0)
+                                        }
                                     }
                                 }
                             }
@@ -807,8 +818,10 @@ class SendMessageUseCase @Inject constructor(
                                     com.example.jarviz.audio.AudioFileTranscriber.transcribeAndGetSummary(context, audioFile)
                                 }
                                 val capped = audioSummary.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
-                                inlineTexts.add(capped)
-                                fileBudget -= capped.length
+                                if (capped.isNotEmpty()) {
+                                    inlineTexts.add(capped)
+                                    fileBudget = (fileBudget - capped.length).coerceAtLeast(0)
+                                }
                             }
                         }
                         else -> {
@@ -819,7 +832,7 @@ class SendMessageUseCase @Inject constructor(
                                 } else {
                                     inlineTexts.add("[📄 Datei \"${att.originalName}\":]\n$extract")
                                 }
-                                fileBudget -= extract.length
+                                fileBudget = (fileBudget - extract.length).coerceAtLeast(0)
                             }
                         }
                     }

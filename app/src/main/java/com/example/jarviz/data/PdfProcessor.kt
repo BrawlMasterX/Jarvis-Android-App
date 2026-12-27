@@ -38,24 +38,27 @@ object PdfProcessor {
      */
     fun renderPagesAsImages(file: File, maxPages: Int = DEFAULT_MAX_PAGES): List<Bitmap> {
         return try {
-            val pfd: ParcelFileDescriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            PdfRenderer(pfd).use { renderer ->
-                val count = minOf(renderer.pageCount, maxPages)
-                (0 until count).mapNotNull { index ->
-                    runCatching {
-                        renderer.openPage(index).use { page ->
-                            val scale = minOf(
-                                1f,
-                                MAX_PAGE_DIMENSION.toFloat() / maxOf(page.width, page.height)
-                            )
-                            val w = maxOf(1, (page.width * scale).toInt())
-                            val h = maxOf(1, (page.height * scale).toInt())
-                            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                            bitmap.eraseColor(android.graphics.Color.WHITE)
-                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            bitmap
-                        }
-                    }.onFailure { Log.w(TAG, "Seite $index konnte nicht gerendert werden", it) }.getOrNull()
+            // pfd IMMER schließen — auch wenn der PdfRenderer-Konstruktor wirft
+            // (sonst FD-Leak; PdfRenderer.close() schließt das pfd nur im Erfolgspfad).
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    val count = minOf(renderer.pageCount, maxPages)
+                    (0 until count).mapNotNull { index ->
+                        runCatching {
+                            renderer.openPage(index).use { page ->
+                                val scale = minOf(
+                                    1f,
+                                    MAX_PAGE_DIMENSION.toFloat() / maxOf(page.width, page.height)
+                                )
+                                val w = maxOf(1, (page.width * scale).toInt())
+                                val h = maxOf(1, (page.height * scale).toInt())
+                                val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                bitmap.eraseColor(android.graphics.Color.WHITE)
+                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                bitmap
+                            }
+                        }.onFailure { Log.w(TAG, "Seite $index konnte nicht gerendert werden", it) }.getOrNull()
+                    }
                 }
             }
         } catch (e: Exception) {

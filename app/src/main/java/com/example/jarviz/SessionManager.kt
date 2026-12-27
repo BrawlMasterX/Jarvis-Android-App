@@ -6,9 +6,15 @@ import com.example.jarviz.domain.toolcall.ToolCallRecord
 import com.example.jarviz.domain.toolcall.toJsonArray
 import com.example.jarviz.domain.toolcall.toolCallRecordFromJson
 import com.example.jarviz.model.Attachment
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -29,6 +35,16 @@ class SessionManager(private val context: Context) {
 
     private val _sessionsFlow = MutableStateFlow<List<ChatSession>>(emptyList())
     val sessionsFlow: StateFlow<List<ChatSession>> = _sessionsFlow.asStateFlow()
+
+    /**
+     * Eigener Scope für das Persistieren auf Disk: Datei-I/O läuft auf [Dispatchers.IO],
+     * damit kein Save den Main-Thread blockiert. Der In-Memory-State
+     * (cachedSessions / _sessionsFlow) bleibt synchron aktuell.
+     */
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Serialisiert parallele Disk-Writes, damit tmp-Datei und Umbenennung sich nicht gegenseitig stören. */
+    private val persistMutex = Mutex()
 
     init {
         _sessionsFlow.value = getSessions()
@@ -70,25 +86,59 @@ class SessionManager(private val context: Context) {
 
     @Synchronized
     private fun saveSessions(sessions: List<ChatSession>) {
-        try {
+        // State synchron im Speicher aktuell halten (Main-Thread-sicher).
+        val sorted = sessions.sortedWith(
+            compareByDescending<ChatSession> { it.folder == "Favoriten" }
+                .thenByDescending { it.lastUpdated }
+        )
+        cachedSessions = sorted
+        _sessionsFlow.value = sorted
+
+        // Serialisierung ist reine CPU-Arbeit und bleibt synchron; nur das Datei-I/O
+        // wird in den Persist-Scope (Dispatchers.IO) verlagert.
+        val jsonString: String = try {
             val jsonArray = JSONArray()
             for (session in sessions) {
                 jsonArray.put(serializeSession(session))
             }
-            val file = File(context.filesDir, SESSIONS_FILE_NAME)
-            val tmpFile = File(context.filesDir, "$SESSIONS_FILE_NAME.tmp")
-            tmpFile.writeText(jsonArray.toString())
-            if (tmpFile.exists()) {
-                if (file.exists()) file.delete()
-                tmpFile.renameTo(file)
-            }
-            cachedSessions = sessions.sortedWith(
-                compareByDescending<ChatSession> { it.folder == "Favoriten" }
-                    .thenByDescending { it.lastUpdated }
-            )
-            _sessionsFlow.value = cachedSessions!!
+            jsonArray.toString()
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to save sessions", e)
+            Log.e(TAG, "Failed to serialize sessions", e)
+            return
+        }
+
+        persistScope.launch {
+            try {
+                persistMutex.withLock { writeSessionsAtomically(jsonString) }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to save sessions", e)
+            }
+        }
+    }
+
+    /**
+     * Atomarer Austausch: Neuer Inhalt landet zuerst in der tmp-Datei; die aktuelle
+     * Datei wird dann nach .bak umbenannt und tmp -> Zieldatei. Schlägt ein Schritt
+     * fehl, wird das Backup zurückgerenamt (kein Datenverlust wie bei delete()-vor-rename).
+     */
+    private fun writeSessionsAtomically(jsonString: String) {
+        val file = File(context.filesDir, SESSIONS_FILE_NAME)
+        val tmpFile = File(context.filesDir, "$SESSIONS_FILE_NAME.tmp")
+        val backupFile = File(context.filesDir, "$SESSIONS_FILE_NAME.bak")
+        tmpFile.writeText(jsonString)
+        if (file.exists()) {
+            if (backupFile.exists()) backupFile.delete()
+            if (!file.renameTo(backupFile)) {
+                tmpFile.delete()
+                error("Backup-Rename fehlgeschlagen: $file -> ${backupFile.path}")
+            }
+        }
+        if (!tmpFile.renameTo(file)) {
+            // Rollback: alte Datei aus dem Backup wiederherstellen.
+            if (!backupFile.renameTo(file)) {
+                Log.e(TAG, "Atomarer Save fehlgeschlagen UND Rollback ist fehlgeschlagen")
+            }
+            error("Rename tmp -> Zieldatei fehlgeschlagen: ${tmpFile.path} -> ${file.path}")
         }
     }
 
@@ -136,13 +186,17 @@ class SessionManager(private val context: Context) {
     }
 
     @Synchronized
-    fun updateSessionTitle(sessionId: String, newTitle: String, isInitialSimulationTitle: Boolean = false) {
+    fun updateSessionTitle(sessionId: String, newTitle: String, isInitialSimulationTitle: Boolean? = null) {
         flushPendingUpdates()
         val sessions = getSessions().toMutableList()
         val session = sessions.find { it.id == sessionId }
         if (session != null) {
             session.title = newTitle.trim().ifEmpty { "Neuer Chat" }
-            session.isInitialSimulationTitle = isInitialSimulationTitle
+            // null = vorhandenen Wert erhalten (Beim bloßen Umbenennen darf das Flag
+            // nicht stillschweigend auf false zurückgesetzt werden).
+            if (isInitialSimulationTitle != null) {
+                session.isInitialSimulationTitle = isInitialSimulationTitle
+            }
             saveSessions(sessions)
         }
     }
@@ -196,6 +250,7 @@ class SessionManager(private val context: Context) {
             if (msg.attachments.isNotEmpty()) {
                 msgJson.put("attachments", Attachment.toJsonArray(msg.attachments))
             }
+            msgJson.put("tokensPerSecond", msg.tokensPerSecond ?: JSONObject.NULL)
             messagesArray.put(msgJson)
         }
         json.put("messages", messagesArray)

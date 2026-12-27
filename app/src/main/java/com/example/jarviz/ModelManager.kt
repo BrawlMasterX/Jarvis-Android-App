@@ -403,7 +403,11 @@ class ModelManager(private val context: Context) {
                 chatEngine = SimulatedChatEngine()
                 _currentModel.value = ModelInfo.Simulation
                 isEngineLoaded = true
-                resetInactivityTimer()
+                // Bugfix: Alte Status-Jobs abbrechen (insbes. den 5s-Ollama-Poll-Loop)
+                // und das Status-Tracking für das neue aktuelle Modell neu starten —
+                // analog zu switchModel()/switchToSimulation().
+                ollamaPollingJob?.cancel()
+                startStatusTrackingForCurrentModel()
             }
             
             val lastUsed = prefs.getString(KEY_LAST_MODEL_PATH, null)
@@ -870,11 +874,15 @@ class ModelManager(private val context: Context) {
     suspend fun chat(messages: List<ChatMessage>): String {
         resetInactivityTimer()
         ensureEngineLoaded()
+        // Bugfix: Fehler werden nicht mehr als "Error: ..."-String zurückgegeben
+        // (der sonst z.B. vom ChatTitleGenerator als erfolgreicher Titel gewertet würde),
+        // sondern nach dem Loggen erneut geworfen. Caller müssen try/catch um diesen
+        // Aufruf haben (aktueller einziger Caller: ChatTitleGenerator.generateTitle).
         return try {
             chatEngine.generateResponse(messages)
         } catch (e: Exception) {
             Log.e(TAG, "Error during chat", e)
-            "Error: ${e.message}"
+            throw e
         }
     }
 

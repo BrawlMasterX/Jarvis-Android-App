@@ -336,14 +336,34 @@ object MathEngine {
         s = s.replace("√", "sqrt")
         s = s.replace("π", "pi")
         s = s.replace("（", "(").replace("）", ")")
-        s = GERMAN_DECIMAL_REGEX.replace(s) { m -> "${m.groupValues[1]}.${m.groupValues[2]}" }
+        s = normalizeGermanDecimalCommas(s)
         s = MIXED_FRACTION_REGEX.replace(s) { m ->
             "${m.groupValues[1]}+${m.groupValues[2]}/${m.groupValues[3]}"
         }
         return s.trim()
     }
 
-    private val GERMAN_DECIMAL_REGEX = Regex("""(\d+),(\d+)""")
+    /**
+     * MAXIMALE "Zahlen-Region": eine zusammenhängende Folge aus Ziffern und
+     * Kommata (\d+(?:,\d+)*). Komma-Normalisierung greift nur PRO Region.
+     */
+    private val GERMAN_DECIMAL_REGION_REGEX = Regex("""\d+(?:,\d+)*""")
+
+    /**
+     * DEUTSCHES DEZIMALKOMMA → PUNKT, CONSERVATIVE HEURISTIK:
+     * Der Input wird in maximale Zahlen-Regionen zerlegt; NUR Regionen mit GENAU
+     * EINEM Komma (eindeutiges Dezimalkomma, z. B. "3,14") werden normalisiert.
+     * Regionen mit MEHREREN Kommata sind kommagetrennte Listen/Argumentlisten
+     * (z. B. "stats:4,7,12" oder "int(x^2,0,3)") und bleiben UNVERÄNDERT.
+     * (Der alte globale (\d+),(\d+) hat solche Listen korruptiert:
+     * "stats:4,7,12" wurde zu "4.7,12".)
+     */
+    private fun normalizeGermanDecimalCommas(s: String): String =
+        GERMAN_DECIMAL_REGION_REGEX.replace(s) { m ->
+            val region = m.value
+            if (region.count { it == ',' } == 1) region.replace(',', '.') else region
+        }
+
     private val MIXED_FRACTION_REGEX = Regex("""(\d)\s+(\d+)\s*/\s*(\d+)""")
 
     internal enum class TokenKind { NUMBER, IDENT, OP }
@@ -505,8 +525,16 @@ object MathEngine {
         }
     }
 
+    /**
+     * n! — streng: nur für nicht-negative GANZE Zahlen bis 170 definiert
+     * (170! ist die größte Double-Fakultät vor Infinity-Überlauf).
+     * Ungültige Eingaben werfen eine [MathEngineException], statt stillschweigend
+     * 1.0 zurückzuliefern (das wäre eine falsche "Ergebnisantwort" an das Modell).
+     */
     private fun factorialOf(v: Double): Double {
-        if (v < 0 || v > 170) return 1.0
+        if (v.isNaN() || v.isInfinite() || v != floor(v) || v < 0 || v > 170) {
+            throw MathEngineException("Fakultät ist nur für nicht-negative ganze Zahlen bis 170 definiert (bekommen: $v).")
+        }
         var r = 1.0; var n = 2.0; while (n <= v) { r *= n; n += 1.0 }
         return r
     }
@@ -584,13 +612,20 @@ object MathEngine {
         val ast = ExprParser(tokenize("${parts[0]}-(${parts.getOrElse(1) { "0" }})")).parseAst()
         val f: (Double) -> Double = { x -> ast.eval(mapOf(varName.toString() to x)) }
         var root = 0.0
-        repeat(30) {
+        var converged = false
+        // Newton-Raphson mit EXPLIZITER Konvergenzprüfung: nur eine als
+        // konvergiert geltende root wird zurückgegeben (Rest-Prüfung |f(root)|
+        // unter Toleranz), sonst wird ehrlich eine Exception geworfen.
+        for (i in 0 until 30) {
             val y = f(root)
-            if (abs(y) < 1e-10) return@repeat
+            if (abs(y) < 1e-10) { converged = true; break }
             val h = 1e-6
             val dy = (f(root + h) - f(root - h)) / (2 * h)
-            if (abs(dy) < 1e-12) return@repeat
+            if (dy.isNaN() || dy.isInfinite() || abs(dy) < 1e-12) break
             root -= y / dy
+        }
+        if (!converged) {
+            throw MathEngineException("Numerische Root-Suche (Newton) hat für '$eq' nicht konvergiert — keine gesicherte Lösung gefunden.")
         }
         return listOf("Gleichung: $eq", "Gefundene Lösung: $varName = ${formatNumber(root)}")
     }
