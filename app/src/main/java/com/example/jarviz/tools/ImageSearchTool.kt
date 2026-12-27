@@ -1,174 +1,122 @@
 package com.example.jarviz.tools
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.net.URI
-import java.net.URLDecoder
 import java.net.URLEncoder
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Echte, direkte und hochrelevante Bildersuche:
- * Sucht über Websuche nach Top-Quellen (z.B. Wikipedia, Fachportale) und extrahiert
- * deren OpenGraph-Vorschaubilder (og:image), um garantierte, hochqualitative und
- * thematisch passende Fotos (z.B. echte Hunde bei "hund") direkt im Chat anzuzeigen.
+ * Bildersuche wie der "Bilder"-Reiter einer Suchmaschine (Bing, ohne API-Key).
+ * Angezeigt werden die Vorschaubilder von Bing: direkte Bild-URLs, die
+ * auch dann laden, wenn die Originalseite das Einbinden blockiert.
  */
 class ImageSearchTool : Tool {
 
-    private val TAG = "ImageSearchTool"
-
     override val tag: String = "image:search"
-    /** Sicherheitsstufe 1 — accesses the network (external data transfer). */
+
+    /** Greift auf das Netzwerk zu. */
     override val securityLevel: ToolSecurityLevel = ToolSecurityLevel.DANGEROUS
+
     override val description: String =
-        "Sucht im Internet nach hochqualitativen Fotos und liefert direkte Bild-URLs zur sofortigen Anzeige im Chat."
+        "Sucht Fotos im Internet und zeigt sie dem Nutzer direkt als Galerie im Chat."
+
     override val parameters: Map<String, Any> = mapOf(
         ToolArgs.CANONICAL_KEY to mapOf(
             "type" to "string",
-            "description" to "Der Suchbegriff für die Bildersuche (z.B. 'Hunde', 'Sportwagen' oder 'Eiffelturm')"
+            "description" to "Der Suchbegriff (z.B. 'Hund', 'Panda', 'roter Sportwagen')"
         )
     )
 
     override val promptRules: String = """
         BILDER-SUCHE (<image:search>):
-        - Rufe <image:search> auf, wenn der Nutzer nach Fotos, Bildern oder visuellen Darstellungen fragt.
-        - WICHTIG: Die gefundenen Fotos werden automatisch direkt als scrollbare Bildergalerie im Chat angezeigt. Du musst KEINE Bild-URLs oder Markdown-Bilder in deinen Text schreiben!
-        - Beispiel: Nutzer fragt "Zeige mir Bilder von Hunden"
-          Deine Antwort: <image:search>{"text":"Hunde"}</image:search>
+        - Nur aufrufen, wenn der Nutzer Fotos oder Bilder sehen will.
+        - Pro Anfrage genau EIN Aufruf. Die Fotos werden automatisch als Galerie angezeigt.
+        - Nach dem Ergebnis antwortest du mit einem kurzen Satz, ohne URLs oder Markdown-Bilder.
+        - Beispiel: <image:search>{"text":"Hund"}</image:search>
     """.trimIndent()
 
-    data class SearchResultItem(
-        val title: String,
-        val url: String,
-        val domain: String
-    )
+    private data class Photo(val imageUrl: String, val pageUrl: String, val title: String)
 
     override suspend fun execute(args: JSONObject, context: ToolContext): String {
         val query = (ToolArgs.extractValue(args) ?: "").trim()
-        Log.d(TAG, "ImageSearchTool.execute mit query='$query'")
-
         if (query.isBlank()) {
-            val err = ToolArgs.invalidArgsFeedback(tag)
-            Log.w(TAG, err)
-            throw IllegalArgumentException(err)
+            throw IllegalArgumentException(ToolArgs.invalidArgsFeedback(tag))
         }
 
         return withContext(Dispatchers.IO) {
             try {
-                val searchUrl = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode("$query foto bild", "UTF-8")}"
-                val response = Jsoup.connect(searchUrl)
-                    .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-                    .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
-                    .timeout(2500)
-                    .execute()
-
-                if (response.statusCode() !in 200..299) {
-                    return@withContext "Keine Fotos für '$query' gefunden."
+                val photos = search(query)
+                if (photos.isEmpty()) {
+                    return@withContext "Keine Fotos für '$query' gefunden. Sage das dem Nutzer und suche nicht erneut."
                 }
 
-                val doc = response.parse()
-                val elements = doc.select("div.result:not(.result--ad)")
-                val candidates = mutableListOf<SearchResultItem>()
-
-                for (el in elements) {
-                    if (candidates.size >= 6) break
-                    val titleEl = el.selectFirst("a.result__a") ?: continue
-                    val title = titleEl.text().trim()
-                    val cleanUrl = extractRealUrl(titleEl.attr("href")).trim()
-                    if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
-                        val domain = runCatching { URI(cleanUrl).host?.removePrefix("www.") }.getOrNull() ?: cleanUrl
-                        candidates.add(SearchResultItem(title, cleanUrl, domain))
-                    }
-                }
-
-                if (candidates.isEmpty()) {
-                    return@withContext "Keine Fotos für '$query' gefunden."
-                }
-
-                // Parallel fetch og:image from top candidates
-                val imageUrls = withTimeoutOrNull(2500L.milliseconds) {
-                    coroutineScope {
-                        candidates.map { item ->
-                            async(Dispatchers.IO) {
-                                runCatching {
-                                    val pageDoc = Jsoup.connect(item.url)
-                                        .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                                        .header("Accept-Language", "de-DE,de;q=0.9")
-                                        .timeout(2000)
-                                        .followRedirects(true)
-                                        .get()
-
-                                    val ogImage = pageDoc.select("meta[property=og:image]").attr("content").ifBlank {
-                                        pageDoc.select("meta[name=twitter:image]").attr("content")
-                                    }
-                                    if (ogImage.isNotBlank() && (ogImage.startsWith("http://") || ogImage.startsWith("https://"))) {
-                                        ogImage
-                                    } else null
-                                }.getOrNull()
-                            }
-                        }.awaitAll().filterNotNull()
-                    }
-                } ?: emptyList()
-
-                val uniqueImages = imageUrls.distinct().take(4)
-
-                if (uniqueImages.isEmpty()) {
-                    return@withContext "Keine Fotos für '$query' gefunden."
-                }
-
-                val sourcesArray = JSONArray()
-                val imagesArray = JSONArray()
-
-                candidates.take(uniqueImages.size).forEach { item ->
-                    sourcesArray.put(JSONObject().apply {
-                        put("title", item.title)
-                        put("url", item.url)
-                        put("domain", item.domain)
+                // sources[i] gehört immer zu images[i].
+                val sources = JSONArray()
+                val images = JSONArray()
+                photos.forEach { photo ->
+                    images.put(photo.imageUrl)
+                    sources.put(JSONObject().apply {
+                        put("title", photo.title)
+                        put("url", photo.pageUrl)
+                        put("domain", domainOf(photo.pageUrl))
                     })
                 }
+                val meta = JSONObject().put("sources", sources).put("images", images)
 
-                uniqueImages.forEach { imgUrl ->
-                    imagesArray.put(imgUrl)
-                }
-
-                val metaBlock = JSONObject().apply {
-                    put("sources", sourcesArray)
-                    put("images", imagesArray)
-                }.toString()
-
-                buildString {
-                    appendLine("<!--WEB_META:$metaBlock-->")
-                    appendLine("Hier sind Fotos zu \"$query\":")
-                }
+                "<!--WEB_META:$meta-->\n" +
+                        "ERFOLG: ${photos.size} Fotos zu \"$query\" werden dem Nutzer angezeigt. " +
+                        "Antworte ihm jetzt mit einem kurzen Satz."
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                val err = "Fehler bei der Bildersuche: ${e.message ?: "Unbekannter Fehler"}"
-                Log.e(TAG, err, e)
-                err
+                Log.e(TAG, "Bildersuche fehlgeschlagen für '$query'", e)
+                "Fehler bei der Bildersuche: ${e.message ?: "Unbekannter Fehler"}. Sage das dem Nutzer und suche nicht erneut."
             }
         }
     }
 
-    private fun extractRealUrl(ddgHref: String): String {
-        val normalized = if (ddgHref.startsWith("//")) "https:$ddgHref" else ddgHref
-        return if (normalized.contains("uddg=")) {
-            try {
-                val start = normalized.indexOf("uddg=") + 5
-                var end = normalized.indexOf("&", start)
-                if (end == -1) end = normalized.length
-                URLDecoder.decode(normalized.substring(start, end), "UTF-8")
-            } catch (_: Exception) {
-                normalized
+    private fun search(query: String): List<Photo> {
+        val url = "https://www.bing.com/images/async" +
+                "?q=${URLEncoder.encode(query, "UTF-8")}" +
+                "&first=0&count=20&async=1&adlt=strict&mkt=de-DE"
+
+        val doc = Jsoup.connect(url)
+            .userAgent(USER_AGENT)
+            .header("Accept-Language", "de-DE,de;q=0.9")
+            .timeout(8000)
+            .get()
+
+        // Jedes Treffer-Element hat im Attribut "m" ein JSON mit den Bild-Infos.
+        return doc.select("a.iusc")
+            .mapNotNull { element ->
+                runCatching {
+                    val data = JSONObject(element.attr("m"))
+                    val thumb = data.optString("turl")
+                    if (!thumb.startsWith("https://")) return@runCatching null
+                    Photo(
+                        imageUrl = thumb,
+                        pageUrl = data.optString("purl"),
+                        // Bing markiert Suchwörter mit unsichtbaren Sonderzeichen
+                        title = data.optString("t").replace(Regex("[\uE000\uE001]"), "").ifBlank { query }
+                    )
+                }.getOrNull()
             }
-        } else {
-            normalized
-        }
+            .distinctBy { it.imageUrl }
+            .take(MAX_PHOTOS)
+    }
+
+    private fun domainOf(url: String): String =
+        runCatching { URI(url).host?.removePrefix("www.") }.getOrNull() ?: "bing.com"
+
+    private companion object {
+        const val TAG = "ImageSearchTool"
+        const val USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        const val MAX_PHOTOS = 5
     }
 }
