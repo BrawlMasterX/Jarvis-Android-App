@@ -14,6 +14,8 @@ class MathSolveTool : Tool {
     private val TAG = "MathSolveTool"
 
     override val tag: String = "math:solve"
+    /** Sicherheitsstufe 0 — reine Berechnung, keine externen Zugriffe. */
+    override val securityLevel: ToolSecurityLevel = ToolSecurityLevel.HARMLESS
     override val description: String =
         "Löst reine Rechnungen, Gleichungen, Statistik ('stats: ...'), Kurvenanalyse ('kurve: ...'), Ableitungen ('diff(expr, x)') und Integrale ('int(expr, a, b)'). WICHTIG: Nutze dieses Tool NUR für reine mathematische Ausdrücke. Bei Text- oder Wortaufgaben antworte bitte direkt in natürlicher Sprache OHNE Tool!"
     override val parameters: Map<String, Any> = mapOf(

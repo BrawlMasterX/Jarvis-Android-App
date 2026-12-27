@@ -16,6 +16,8 @@ import org.json.JSONObject
 class ReadAttachmentTool : Tool {
 
     override val tag: String = "fetch:attachment"
+    /** Sicherheitsstufe 2 — accesses private user files. */
+    override val securityLevel: ToolSecurityLevel = ToolSecurityLevel.DANGEROUS
     override val description: String = "Lädt den vollen Inhalt einer früheren Datei der aktuellen Chat-Session. Nutze es, wenn der Nutzer sich auf einen früheren Datei-/Bild-Anhang bezieht und dessen Inhalt brauchst. Übergib den Dateinamen (oder einen eindeutigen Teil davon)."
     override val parameters: Map<String, Any> = mapOf(
         ToolArgs.CANONICAL_KEY to mapOf(

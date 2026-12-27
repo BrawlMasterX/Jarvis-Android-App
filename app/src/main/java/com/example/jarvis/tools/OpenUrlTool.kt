@@ -18,6 +18,8 @@ class OpenUrlTool : Tool {
     }
 
     override val tag: String = "open:url"
+    /** Sicherheitsstufe 1 — accesses the network (external data transfer). */
+    override val securityLevel: ToolSecurityLevel = ToolSecurityLevel.DANGEROUS
     override val description: String =
         "Lädt und liest den Textinhalt einer Webadresse/URL. Du MUSST dieses Werkzeug aufrufen, wenn eine URL (http/https/www) vorhanden ist oder du den Inhalt einer Webseite/eines Links lesen sollst."
 

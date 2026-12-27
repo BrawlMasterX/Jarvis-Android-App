@@ -17,6 +17,8 @@ class UnitConvertTool : Tool {
     private val TAG = "UnitConvertTool"
 
     override val tag: String = "unit:convert"
+    /** Sicherheitsstufe 0 — reine Umrechnung, keine externen Zugriffe. */
+    override val securityLevel: ToolSecurityLevel = ToolSecurityLevel.HARMLESS
     override val description: String =
         "Konvertiert Einheiten: Länge (m, km, mi, ft, in), Gewicht/Masse (kg, g, mg, lb, oz, pfund, unze), Volumen (l, ml, gal), Temperatur (c, f, k), Geschwindigkeit (km/h, m/s, mph) und Speicher (MB, GB, etc.). Beispiel: '5 lb in kg' oder '2 l in ml'."
     override val parameters: Map<String, Any> = mapOf(

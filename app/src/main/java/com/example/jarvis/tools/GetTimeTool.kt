@@ -13,6 +13,8 @@ class GetTimeTool : Tool {
     private val TAG = "GetTimeTool"
 
     override val tag: String = "get:time"
+    /** Sicherheitsstufe 0 — reine Systemabfrage, keine externen Zugriffe. */
+    override val securityLevel: ToolSecurityLevel = ToolSecurityLevel.HARMLESS
     override val description: String = "Liefert die aktuelle Systemzeit und das Datum des Handys. Die Sekunden sind meist unnötig"
     override val parameters: Map<String, Any> = emptyMap()
 

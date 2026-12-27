@@ -24,6 +24,7 @@ object AppSettings {
     private const val KEY_TTS_LANGUAGE = "tts_language"
     private const val KEY_TTS_VOICE_NAME = "tts_voice_name"
     private const val KEY_TTS_SPEED = "tts_speed"
+    private const val KEY_TOOL_APPROVAL_PREFIX = "tool_approval_"
 
     fun getTitleAutoMode(context: Context): TitleAutoMode {
         val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -90,6 +91,20 @@ object AppSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putFloat(KEY_TTS_SPEED, speed)
+            .apply()
+    }
+
+    /** Genehmigung pro Sicherheitsstufe: Beim Nachfragen oder Immer erlauben (Standard: ASK). */
+    fun getToolApprovalMode(context: Context, level: com.example.jarvis.tools.ToolSecurityLevel): com.example.jarvis.tools.ToolApprovalMode {
+        val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_TOOL_APPROVAL_PREFIX + level.level, com.example.jarvis.tools.ToolApprovalMode.ASK.ordinal)
+        return com.example.jarvis.tools.ToolApprovalMode.entries.getOrElse(stored) { com.example.jarvis.tools.ToolApprovalMode.ASK }
+    }
+
+    fun setToolApprovalMode(context: Context, level: com.example.jarvis.tools.ToolSecurityLevel, mode: com.example.jarvis.tools.ToolApprovalMode) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_TOOL_APPROVAL_PREFIX + level.level, mode.ordinal)
             .apply()
     }
 }

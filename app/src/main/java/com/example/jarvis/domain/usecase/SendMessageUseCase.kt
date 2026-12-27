@@ -26,6 +26,8 @@ import com.example.jarvis.tools.ToolCallParser
 import com.example.jarvis.tools.ToolContext
 import com.example.jarvis.tools.ToolPromptBuilder
 import com.example.jarvis.tools.ToolRegistry
+import com.example.jarvis.tools.ToolApprovalDecision
+import com.example.jarvis.tools.ToolSecurityManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -913,6 +915,27 @@ class SendMessageUseCase @Inject constructor(
                 startedAt = startedAt,
                 finishedAt = System.currentTimeMillis()
             )
+        }
+
+        // Sicherheits-Gate: Stufe 0 läuft immer. Stufen 1/2 nur im Modus
+        // "Immer erlauben" — sonst bekommt der Nutzer hier einen Freigabe-Dialog
+        // (Erlauben / Ablehnen / Immer erlauben). Bei Ablehnung wird das Tool
+        // nicht ausgeführt und das Modell soll es nicht erneut versuchen.
+        if (!ToolSecurityManager.allowsWithoutPrompt(context, tool)) {
+            val decision = ToolSecurityManager.requestApproval(context, tool)
+            // Nur bei ausdrücklicher Ablehnung verwerfen — ALLOW_ONCE UND ALWAYS_ALLOW
+            // sind beide Erlaubnisse (Always-Allow setzt den Modus bereits in requestApproval).
+            if (decision == ToolApprovalDecision.DENY) {
+                Log.w(TAG, "Tool <${call.tag}> vom Nutzer abgelehnt (Sicherheitsstufe ${tool.securityLevel.level})")
+                return ToolCallRecord(
+                    tag = call.tag,
+                    args = call.jsonContent,
+                    status = ToolCallStatus.SKIPPED,
+                    result = "Vom Nutzer abgelehnt: Sicherheitsstufe ${tool.securityLevel.level} (${tool.securityLevel.label}). Rufe dieses Werkzeug NICHT erneut auf.",
+                    startedAt = startedAt,
+                    finishedAt = System.currentTimeMillis()
+                )
+            }
         }
 
         if (call.jsonArgs == null) {

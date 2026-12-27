@@ -87,6 +87,7 @@ object ToolRegistry {
             //    auf dem Gerät nicht! (Reflection-Discovery ist nur Best-Effort für
             //    Exploded-Classpaths wie Unit-Tests/IDE.)
             classNames.add("com.example.jarvis.tools.WebSearchTool")
+            classNames.add("com.example.jarvis.tools.ImageSearchTool")
             classNames.add("com.example.jarvis.tools.OpenUrlTool")
             classNames.add("com.example.jarvis.tools.ReadAttachmentTool")
             classNames.add("com.example.jarvis.tools.GetTimeTool")
@@ -117,6 +118,7 @@ object ToolRegistry {
 
         if (tools.isEmpty()) {
             registerToolSafely { WebSearchTool() }
+            registerToolSafely { ImageSearchTool() }
             registerToolSafely { OpenUrlTool() }
             registerToolSafely { ReadAttachmentTool() }
             registerToolSafely { GetTimeTool() }

@@ -47,6 +47,7 @@ import com.example.jarvis.ui.components.SessionRenameDialog
 import com.example.jarvis.ui.theme.JarvisTheme
 import com.example.jarvis.model.Attachment
 import com.example.jarvis.model.AttachmentSource
+import com.example.jarvis.tools.ToolApprovalDialogHost
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
@@ -105,6 +106,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             JarvisTheme {
                 MainScreen(onAttachmentSourceRequest = ::launchAttachmentSource)
+                // Freigabe-Dialog, wenn die KI ein Stufe-1/2-Tool nutzen will (Einstellungen "Tools").
+                ToolApprovalDialogHost()
             }
         }
     }

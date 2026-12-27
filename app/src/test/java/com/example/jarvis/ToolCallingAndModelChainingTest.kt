@@ -29,6 +29,7 @@ class ToolCallingAndModelChainingTest {
                 override val tag: String = "custom:calculator"
                 override val description: String = "Berechnet mathematische Ausdrücke."
                 override val parameters: Map<String, Any> = mapOf("expr" to "string")
+                override val securityLevel: com.example.jarvis.tools.ToolSecurityLevel = com.example.jarvis.tools.ToolSecurityLevel.HARMLESS
 
                 override suspend fun execute(args: JSONObject, context: ToolContext): String {
                     return "Ergebnis: 42"

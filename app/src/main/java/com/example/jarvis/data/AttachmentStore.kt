@@ -148,6 +148,7 @@ object AttachmentStore {
 
     private val KNOWN_BINARY_EXTENSIONS = setOf(
         "zip", "rar", "7z", "tar", "gz", "exe", "apk", "iso", "class", "dex",
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic",
         "mp3", "wav", "m4a", "aac", "ogg", "flac", "mp4", "mkv", "avi", "mov",
         "ttf", "otf", "woff", "woff2", "db", "sqlite"
     )

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,6 +48,9 @@ class SettingsActivity : ComponentActivity() {
                     onTtsSettingsClick = {
                         startActivity(Intent(this, TtsSettingsActivity::class.java))
                     },
+                    onToolSettingsClick = {
+                        startActivity(Intent(this, ToolSettingsActivity::class.java))
+                    },
                     onCleanupClick = {
                         startActivity(Intent(this, ChatCleanupActivity::class.java))
                     }
@@ -68,6 +72,7 @@ fun SettingsScreen(
     onTitleSettingsClick: () -> Unit = {},
     onVoskModelsClick: () -> Unit = {},
     onTtsSettingsClick: () -> Unit = {},
+    onToolSettingsClick: () -> Unit = {},
     onCleanupClick: () -> Unit = {}
 ) {
     Scaffold(
@@ -142,6 +147,15 @@ fun SettingsScreen(
                     title = "Text-to-Speech (Sprachausgabe)",
                     subtitle = "System-TTS, Sprachen und Offline-Backup verwalten",
                     onClick = onTtsSettingsClick
+                )
+            }
+
+            item {
+                SettingsNavigationEntry(
+                    icon = Icons.Default.Security,
+                    title = "Tools",
+                    subtitle = "Sicherheitsstufen: Was die KI ohne Rückfrage nutzen darf",
+                    onClick = onToolSettingsClick
                 )
             }
 

@@ -103,4 +103,6 @@ dependencies {
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.ui.test.manifest)
     implementation(libs.jsoup)
+    // Coil für asynchrones Laden von Web-Bildern im Chat
+    implementation("io.coil-kt:coil-compose:2.7.0")
 }

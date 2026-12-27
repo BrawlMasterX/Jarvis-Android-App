@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.jarvis.R
+import coil.compose.AsyncImage
 import com.example.jarvis.ChatMessage
 import com.example.jarvis.model.Attachment
 import com.example.jarvis.model.AttachmentType
@@ -95,6 +96,7 @@ sealed class MarkdownBlock {
     data class CodeBlock(val language: String, val code: String) : MarkdownBlock()
     data class Header(val level: Int, val text: String) : MarkdownBlock()
     data class ListItem(val isNumbered: Boolean, val number: String, val text: String) : MarkdownBlock()
+    data class Image(val alt: String, val url: String) : MarkdownBlock()
 }
 
 fun parseMarkdownBlocks(rawText: String): List<MarkdownBlock> {
@@ -130,6 +132,29 @@ fun parseMarkdownBlocks(rawText: String): List<MarkdownBlock> {
 
         if (inCodeBlock) {
             codeBlockLines.add(line)
+            continue
+        }
+
+        val mdImgMatches = Regex("""!\[(.*?)\]\((https?://[^\s)]+)\)""").findAll(trimmed).toList()
+        if (mdImgMatches.isNotEmpty()) {
+            flushParagraph()
+            mdImgMatches.forEach { match ->
+                val alt = match.groupValues[1].ifBlank { "Foto" }
+                val url = match.groupValues[2]
+                blocks.add(MarkdownBlock.Image(alt = alt, url = url))
+            }
+            val textWithoutImgs = Regex("""!\[(.*?)\]\((https?://[^\s)]+)\)""").replace(trimmed, "")
+                .replace(Regex("""^([*•-]|\d+[.)])\s*"""), "").trim()
+            if (textWithoutImgs.isNotBlank()) {
+                blocks.add(MarkdownBlock.Paragraph(textWithoutImgs))
+            }
+            continue
+        }
+
+        val directImgMatch = Regex("""^(https?://[^\s)]+?\.(?:jpg|jpeg|png|webp|gif)(?:\?[^\s)]*)?)$""", RegexOption.IGNORE_CASE).matchEntire(trimmed)
+        if (directImgMatch != null) {
+            flushParagraph()
+            blocks.add(MarkdownBlock.Image(alt = "Foto", url = directImgMatch.groupValues[1]))
             continue
         }
 
@@ -300,6 +325,25 @@ fun FormattedMarkdownText(
                             color = textColor,
                             lineHeight = 22.sp,
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                is MarkdownBlock.Image -> {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(190.dp)
+                            .padding(vertical = 4.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    ) {
+                        AsyncImage(
+                            model = block.url,
+                            contentDescription = block.alt,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp))
                         )
                     }
                 }

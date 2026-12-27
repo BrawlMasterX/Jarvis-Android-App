@@ -30,5 +30,12 @@ interface Tool {
      */
     val promptRules: String get() = ""
 
+    /**
+     * Sicherheitsstufe dieses Tools (0 = ungefährlich, 1 = gefährlich, 2 = sehr gefährlich).
+     * Jeder Tool muss seine Stufe explizit angeben — der [ToolSecurityManager]
+     * blockiert Tools, deren Stufe über der erlaubten Höchststufe liegt.
+     */
+    val securityLevel: ToolSecurityLevel
+
     suspend fun execute(args: JSONObject, context: ToolContext): String
 }
