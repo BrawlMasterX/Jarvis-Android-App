@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -187,6 +188,48 @@ fun MainScreen(
             dismissButton = {
                 TextButton(onClick = { chatViewModel.dismissVoskMissingDialog() }) {
                     Text("Abbrechen")
+                }
+            }
+        )
+    }
+    var availableUpdate by remember { mutableStateOf<GitHubReleaseUpdate?>(null) }
+
+    LaunchedEffect(Unit) {
+        val currentVersion = GitHubUpdateChecker.getCurrentAppVersionName(context)
+        val foundUpdate = withContext(Dispatchers.IO) {
+            GitHubUpdateChecker.checkLatestRelease(
+                currentVersion = currentVersion,
+                repoOwner = "BrawlMasterX",
+                repoName = "Jarviz-Android-App"
+            )
+        }
+        if (foundUpdate != null) {
+            availableUpdate = foundUpdate
+        }
+    }
+
+    availableUpdate?.let { update ->
+        AlertDialog(
+            onDismissRequest = { availableUpdate = null },
+            title = { Text("Update verfügbar!") },
+            text = {
+                Text("Eine neue Version (${update.version}) ist auf GitHub verfügbar. Möchtest du sie herunterladen?")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    availableUpdate = null
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(update.htmlUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+
+                }) {
+                    Text("Download")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { availableUpdate = null }) {
+                    Text("Später")
                 }
             }
         )
