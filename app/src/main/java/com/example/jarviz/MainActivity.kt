@@ -69,6 +69,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         sessionViewModel.refreshSessionList()
+        // AICore blockiert Gemini-Nano-Anfragen aus dem Hintergrund ("[ErrorCode 30]
+        // Background usage is blocked"). Sobald die App wieder im Vordergrund ist,
+        // holen wir aufgeschobene Titel automatisch nach.
+        chatViewModel.resumePendingTitles {
+            sessionViewModel.refreshSessionList()
+        }
     }
 
     private val requestPermissionLauncher = registerForActivityResult(

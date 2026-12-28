@@ -3,6 +3,7 @@ package com.example.jarviz
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.jarviz.data.AttachmentStore
@@ -172,6 +173,15 @@ class ChatViewModel @Inject constructor(
         val active = _uiState.value.activeSession ?: return
         if (active.messages.isEmpty()) return
 
+        // AICore/Gemini Nano blockiert Anfragen aus dem Hintergrund systemseitig
+        // ("[ErrorCode 30] Background usage is blocked"). Titel daher in die
+        // persistierte Queue legen und generieren, sobald die App wieder im
+        // Vordergrund ist (MainActivity.onResume -> resumePendingTitles).
+        if (!AppState.isAppInForeground) {
+            PendingTitleStore.enqueue(appContext, active.id)
+            return
+        }
+
         _uiState.update { it.copy(isGeneratingTitle = true, titleGenerationError = null) }
 
         viewModelScope.launch {
@@ -189,11 +199,44 @@ class ChatViewModel @Inject constructor(
                     )
                 }
             }.onFailure { error ->
-                _uiState.update {
-                    it.copy(
-                        isGeneratingTitle = false,
-                        titleGenerationError = error.message ?: "Titel konnte nicht generiert werden"
-                    )
+                // Zweite Absicherung: falls die App zwischen Guard und Aufruf in den
+                // Hintergrund gewechselt ist, Titel nicht verlieren, sondern einreihen.
+                if (!AppState.isAppInForeground) {
+                    PendingTitleStore.enqueue(appContext, active.id)
+                    _uiState.update { it.copy(isGeneratingTitle = false, titleGenerationError = null) }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isGeneratingTitle = false,
+                            titleGenerationError = error.message ?: "Titel konnte nicht generiert werden"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Generiert die Titel aller Sessions nach, die in die [PendingTitleStore]-Queue eingereiht
+     * wurden, weil die App beim Fälligwerden im Hintergrund war (AICore blockt Hintergrund-
+     * Anfragen mit "[ErrorCode 30] Background usage is blocked"). Wird aus
+     * MainActivity.onResume() aufgerufen.
+     */
+    fun resumePendingTitles(onSessionUpdated: () -> Unit = {}) {
+        val pendingIds = PendingTitleStore.takeAll(appContext)
+        if (pendingIds.isEmpty()) return
+
+        viewModelScope.launch {
+            for (sessionId in pendingIds) {
+                val session = sessionManager.getSession(sessionId) ?: continue
+                val result = ChatTitleGenerator.generateTitle(modelManager, session.messages)
+                result.onSuccess { newTitle ->
+                    // Mutiert das gecachte Session-Objekt (dasselbe Referenz-Objekt, das
+                    // auch im UI-State hängt) und persisted den Titel.
+                    sessionManager.updateSessionTitle(sessionId, newTitle, isInitialSimulationTitle = false)
+                    onSessionUpdated()
+                }.onFailure {
+                    Log.w("ChatViewModel", "Aufgeschobene Titel-Generierung für $sessionId fehlgeschlagen: ${it.message}")
                 }
             }
         }
