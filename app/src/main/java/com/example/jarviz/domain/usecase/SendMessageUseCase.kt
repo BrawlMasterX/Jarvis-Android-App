@@ -18,7 +18,7 @@ import com.example.jarviz.util.OcrHelper
 import com.example.jarviz.domain.toolcall.ToolCallRecord
 import com.example.jarviz.domain.toolcall.ToolCallStatus
 import com.example.jarviz.model.Attachment
-import com.example.jarviz.model.AttachmentType
+
 import com.example.jarviz.tools.ParsedToolCall
 import com.example.jarviz.tools.ThinkModeState
 import com.example.jarviz.tools.ToolArgs
@@ -175,10 +175,14 @@ class SendMessageUseCase @Inject constructor(
             // sonst gilt immer /no_think bzw. think=false.
             enableThinking = ThinkModeState.modelSupportsThinking
         )
-        val urlRegex = Regex("""https?://[^\s)\]}",']+|www\.[^\s)\]}",']+""")
+        val urlRegex = Regex("""https?://[^\s)\]}",']+|www\.[^\s)\]}",']+|[a-zA-Z0-9-]+\.(de|com|org|net|info|io|gov|edu|at|ch|co|uk)(/[^\s)\]}",']*)?""")
         val userUrlMatch = urlRegex.find(text)?.value
         val initialUrlReinforcement = if (userUrlMatch != null) {
-            val cleanUrl = if (userUrlMatch.startsWith("www.", ignoreCase = true)) "https://$userUrlMatch" else userUrlMatch
+            val cleanUrl = when {
+                userUrlMatch.startsWith("http://", ignoreCase = true) || userUrlMatch.startsWith("https://", ignoreCase = true) -> userUrlMatch
+                userUrlMatch.startsWith("www.", ignoreCase = true) -> "https://$userUrlMatch"
+                else -> "https://$userUrlMatch"
+            }
             "\n\nWICHTIGE DIREKTIVE: Der Nutzer hat eine konkrete URL angegeben ('$cleanUrl'). Gib KEINEN freien Antwort-Text und KEINE Erklärung aus. Du MUSST JETZT SOFORT das Werkzeug <open:url>{\"text\":\"$cleanUrl\"}</open:url> aufrufen, um den Seiteninhalt zu laden!"
         } else ""
 
@@ -219,10 +223,14 @@ class SendMessageUseCase @Inject constructor(
                     val freshInstructions = ToolPromptBuilder.buildInstructions(
                         enableThinking = ThinkModeState.modelSupportsThinking
                     )
-                    val urlRegex = Regex("""https?://[^\s)\]}",']+|www\.[^\s)\]}",']+""")
+                    val urlRegex = Regex("""https?://[^\s)\]}",']+|www\.[^\s)\]}",']+|[a-zA-Z0-9-]+\.(de|com|org|net|info|io|gov|edu|at|ch|co|uk)(/[^\s)\]}",']*)?""")
                     val userUrlMatch = if (toolRecords.isEmpty()) urlRegex.find(text)?.value else null
                     val urlReinforcement = if (userUrlMatch != null) {
-                        val cleanUrl = if (userUrlMatch.startsWith("www.", ignoreCase = true)) "https://$userUrlMatch" else userUrlMatch
+                        val cleanUrl = when {
+                            userUrlMatch.startsWith("http://", ignoreCase = true) || userUrlMatch.startsWith("https://", ignoreCase = true) -> userUrlMatch
+                            userUrlMatch.startsWith("www.", ignoreCase = true) -> "https://$userUrlMatch"
+                            else -> "https://$userUrlMatch"
+                        }
                         "\n\nWICHTIGE DIREKTIVE: Der Nutzer hat eine konkrete URL angegeben ('$cleanUrl'). Gib KEINEN freien Antwort-Text und KEINE Erklärung aus. Du MUSST JETZT SOFORT das Werkzeug <open:url>{\"text\":\"$cleanUrl\"}</open:url> aufrufen, um den Seiteninhalt zu laden!"
                     } else ""
 
@@ -289,7 +297,7 @@ class SendMessageUseCase @Inject constructor(
                         currentIterThinking
                     }
 
-                    val cleanCurrentText = ToolCallParser.removeToolCalls(split.answer)
+                    val cleanCurrentText = ToolCallParser.removeToolCalls(split.answer, isStreaming = true)
                     if (iteration == 1) {
                         aiMsg = aiMsg.copy(
                             text = cleanCurrentText,
@@ -323,6 +331,21 @@ class SendMessageUseCase @Inject constructor(
                 }
                 } catch (_: ToolCallStopSignal) {
                     Log.d(TAG, "Hard-Stop: Generierung nach vollständigem Tool-Call clientseitig beendet")
+                }
+
+                // FINALIZE: Der Stream dieser Iteration ist abgeschlossen (natürlich beendet
+                // oder per Tool-Call gestoppt). Abgeschlossene Tool-Calls werden aus dem
+                // sichtbaren Text entfernt; ein NIE geschlossener Tool-Tag-Rest wird hier
+                // einmalig als normaler Fließtext sichtbar — keine Nachbearbeitung,
+                // sondern warten bis es klar ist, dann alles auf einmal.
+                val finalIterationText = ToolCallParser.removeToolCalls(
+                    ToolCallParser.splitThinking(accumulatedText).answer,
+                    isStreaming = false
+                )
+                aiMsg = if (iteration == 1) {
+                    aiMsg.copy(text = finalIterationText)
+                } else {
+                    aiMsg.copy(postToolText = finalIterationText)
                 }
 
                 // State-Tags wie <think:active></think:active> werden — genau wie Tools —
@@ -370,7 +393,7 @@ class SendMessageUseCase @Inject constructor(
                 }
                 toolRecords.addAll(newRecords)
 
-                val cleanText = ToolCallParser.removeToolCalls(accumulatedText)
+                val cleanText = ToolCallParser.removeToolCalls(accumulatedText, isStreaming = false)
                 if (iteration == 1) {
                     introText = cleanText
                 }
@@ -591,7 +614,7 @@ class SendMessageUseCase @Inject constructor(
                 }
 
                 val split = ToolCallParser.splitThinking(accumulatedText)
-                val cleanContinuation = ToolCallParser.removeToolCalls(split.answer)
+                val cleanContinuation = ToolCallParser.removeToolCalls(split.answer, isStreaming = true)
                 val newThinking = listOfNotNull(
                     targetMsg.thinkingText?.takeIf { it.isNotBlank() },
                     accumulatedThinking.ifBlank { null },
@@ -621,6 +644,20 @@ class SendMessageUseCase @Inject constructor(
                     chatHistory = safeGetMessages(),
                     isLoading = true
                 ))
+            }
+
+            // FINALIZE: Abgeschlossene Tool-Calls entfernen, nie geschlossene Tag-Reste
+            // als normalen Text sichtbar machen — einmalig, ohne Nachbearbeitung.
+            val finalContinuation = ToolCallParser.removeToolCalls(
+                ToolCallParser.splitThinking(accumulatedText).answer,
+                isStreaming = false
+            )
+            val finalJoinedText = "$baseText$finalContinuation"
+            synchronized(currentSession.messages) {
+                val idx = currentSession.messages.indexOfFirst { it.id == aiMessageId }
+                if (idx != -1) {
+                    currentSession.messages[idx] = currentSession.messages[idx].copy(text = finalJoinedText)
+                }
             }
 
             // Final persistieren
@@ -694,11 +731,30 @@ class SendMessageUseCase @Inject constructor(
                     ctx.add(msg.copy(text = finalText))
                 }
             } else if (msg.isUser && msg.attachments.isNotEmpty()) {
-                // Alte Nachricht mit Anhängen: nur GEKAPPE Extrakte inline (schont das Kontextfenster;
-                // volle Inhalte bleiben am Disk und sind per <fetch:attachment> abrufbar).
+                val pastRuntimeImages = mutableListOf<String>()
                 val fileTexts = mutableListOf<String>()
                 for (att in msg.attachments) {
                     when {
+                        // normalizePhoto: TYP oder Mime/Endung entscheiden, damit ein
+                        // per Datei-Import gewähltes Foto nie als "Datei" durchrutscht.
+                        AttachmentStore.isPhotoAttachment(att) -> {
+                            val photoFile = AttachmentStore.findAttachmentFile(context, att.fileName)?.takeIf { it.exists() }
+                            if (photoFile != null) {
+                                if (supportsVision) {
+                                    pastRuntimeImages.add(android.util.Base64.encodeToString(photoFile.readBytes(), android.util.Base64.NO_WRAP))
+                                }
+                                val ocrText = OcrHelper.extractTextFromFile(photoFile).trim()
+                                if (ocrText.isNotBlank()) {
+                                    val capped = ocrText.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
+                                    if (capped.isNotEmpty()) {
+                                        fileTexts.add("[📷 Foto \"${att.originalName}\" (OCR-Text):\n$capped]")
+                                        fileBudget = (fileBudget - capped.length).coerceAtLeast(0)
+                                    }
+                                } else {
+                                    fileTexts.add("[📷 Foto \"${att.originalName}\"]")
+                                }
+                            }
+                        }
                         isPdfAttachment(att) -> {
                             val pdfFile = AttachmentStore.findAttachmentFile(context, att.fileName)?.takeIf { it.exists() }
                             if (pdfFile != null) {
@@ -743,10 +799,9 @@ class SendMessageUseCase @Inject constructor(
                         }
                     }
                 }
-                val placeholder = formatAttachmentPlaceholders(msg.attachments)
-                val parts = listOf(msg.text, fileTexts.joinToString("\n\n"), placeholder).filter { it.isNotBlank() }
+                val parts = listOf(msg.text, fileTexts.joinToString("\n\n")).filter { it.isNotBlank() }
                 val finalText = parts.joinToString("\n\n")
-                ctx.add(msg.copy(text = finalText, attachments = emptyList()))
+                ctx.add(msg.copy(text = finalText, runtimeImages = pastRuntimeImages, attachments = emptyList()))
             } else if (msg.text.isNotBlank()) {
                 ctx.add(msg)
             }
@@ -759,25 +814,24 @@ class SendMessageUseCase @Inject constructor(
                 for (att in last.attachments) {
                     when {
                         // Foto + Vision-Modell → echtes Bild (AICore ImagePart / Ollama images)
-                        att.type == AttachmentType.PHOTO && supportsVision -> {
-                            AttachmentStore.findAttachmentFile(context, att.fileName)
-                                ?.takeIf { it.exists() }
-                                ?.let { file ->
+                        // normalizePhoto: TYP oder Mime/Endung entscheiden, damit ein
+                        // per Datei-Import gewähltes Foto nie als "Datei" durchrutscht.
+                        AttachmentStore.isPhotoAttachment(att) -> {
+                            val file = AttachmentStore.findAttachmentFile(context, att.fileName)?.takeIf { it.exists() }
+                            if (file != null) {
+                                if (supportsVision) {
                                     runtimeImages.add(android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP))
                                 }
-                        }
-                        // Foto + Text-Modell ohne Vision → OCR-Text als echter Kontext (statt Blindflug-Platzhalter)
-                        att.type == AttachmentType.PHOTO -> {
-                            val file = AttachmentStore.findAttachmentFile(context, att.fileName)?.takeIf { it.exists() }
-                            val ocrText = if (file != null) OcrHelper.extractTextFromFile(file).trim() else ""
-                            if (ocrText.isNotBlank()) {
-                                val capped = ocrText.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
-                                if (capped.isNotEmpty()) {
-                                    inlineTexts.add("[📷 Foto \"${att.originalName}\" (OCR-Text):]\n$capped")
-                                    fileBudget = (fileBudget - capped.length).coerceAtLeast(0)
+                                val ocrText = OcrHelper.extractTextFromFile(file).trim()
+                                if (ocrText.isNotBlank()) {
+                                    val capped = ocrText.take(minOf(MAX_CHARS_PER_FILE, fileBudget))
+                                    if (capped.isNotEmpty()) {
+                                        inlineTexts.add("[📷 Foto \"${att.originalName}\" (OCR-Text):\n$capped]")
+                                        fileBudget = (fileBudget - capped.length).coerceAtLeast(0)
+                                    }
+                                } else {
+                                    inlineTexts.add("[📷 Foto \"${att.originalName}\"]")
                                 }
-                            } else {
-                                inlineTexts.add("[📷 Angehängtes Foto \"${att.originalName}\": kein Text erkannt]")
                             }
                         }
                         // PDF: Text-PDF → kompletter Textextrakt (Cap nimmt ggf. nur den Anfang);
@@ -857,23 +911,6 @@ class SendMessageUseCase @Inject constructor(
             ctx.add(0, ChatMessage(text = toolInstructions.trim(), isUser = false, senderName = "System"))
         }
         return ctx
-    }
-
-    /**
-     * Kurzer Text-Platzhalter für Anhänge, die (noch) nicht aktiv im Kontext
-     * sind — tells das Modell, dass bzw. welche Anhänge existieren.
-     */
-    private fun formatAttachmentPlaceholders(attachments: List<Attachment>): String {
-        if (attachments.isEmpty()) return ""
-        val parts = attachments.joinToString(", ") { att ->
-            when (att.type) {
-                AttachmentType.PHOTO ->
-                    "📷 ${att.originalName}" + (att.width?.let { w -> " (${w}×${att.height ?: 0})" } ?: "")
-                AttachmentType.FILE ->
-                    "📄 ${att.originalName} (${formatBytes(att.sizeBytes)})"
-            }
-        }
-        return "[📎 Anhänge: $parts — volle Inhalte bei Bedarf per <fetch:attachment> abrufbar]"
     }
 
     /** true, wenn der Anhang ein PDF ist (Mime-Typ oder Endung). */

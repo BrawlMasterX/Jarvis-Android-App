@@ -59,7 +59,7 @@ import com.example.jarviz.SettingsActivity
 import com.example.jarviz.R
 import com.example.jarviz.model.Attachment
 import com.example.jarviz.model.AttachmentSource
-import com.example.jarviz.model.AttachmentType
+
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.material.icons.filled.Close
@@ -142,17 +142,15 @@ fun ChatDrawerContent(
             ) {
                 val rawFolders = sessions.mapNotNull { it.folder }.distinct()
                 val folders = mutableListOf<String>()
-                if (rawFolders.contains("Favoriten")) {
-                    folders.add("Favoriten")
-                }
+                folders.add("Favoriten")
                 rawFolders.filter { it != "Favoriten" }.sorted().forEach { folders.add(it) }
 
                 // Folders Section (Collapsible with Arrow, Long-click for settings)
                 folders.forEach { folderName ->
                     val folderSessions = sessions.filter { it.folder == folderName }
-                    if (folderSessions.isNotEmpty()) {
+                    val isFavoriten = folderName == "Favoriten"
+                    if (isFavoriten || folderSessions.isNotEmpty()) {
                         val isExpanded = expandedFolders.contains(folderName)
-                        val isFavoriten = folderName == "Favoriten"
                         item {
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(
@@ -917,7 +915,10 @@ private fun AttachmentChip(
     val file = remember(attachment.fileName) {
         com.example.jarviz.data.AttachmentStore.findAttachmentFile(context, attachment.fileName)
     }
-    val thumbnail = if (attachment.type == AttachmentType.PHOTO && file != null) {
+    // normalizePhoto: Typ, Mime oder Endung entscheiden — Bilder aus dem
+    // Datei-Import werden hier ebenfalls als Miniatur (statt Dateiname) gezeigt.
+    val isPhoto = com.example.jarviz.data.AttachmentStore.isPhotoAttachment(attachment)
+    val thumbnail = if (isPhoto && file != null) {
         rememberPhotoThumbnail(file)
     } else null
 
@@ -932,7 +933,7 @@ private fun AttachmentChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            if (attachment.type == AttachmentType.PHOTO) {
+            if (isPhoto) {
                 if (thumbnail != null) {
                     Box(
                         modifier = Modifier
@@ -1400,6 +1401,7 @@ fun InitialTitleSuggestionBubble(
 fun SessionMoveFolderDialog(
     newFolder: String,
     onNewFolderChange: (String) -> Unit,
+    currentFolder: String?,
     getFolders: () -> List<String>,
     onMove: (String) -> Unit,
     onDismiss: () -> Unit
@@ -1410,7 +1412,7 @@ fun SessionMoveFolderDialog(
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 OutlinedTextField(
                     value = newFolder,
@@ -1420,54 +1422,74 @@ fun SessionMoveFolderDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Quick action: Kein Ordner (aus Ordner kicken)
-                OutlinedButton(
-                    onClick = {
-                        onNewFolderChange("")
-                        onMove("")
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Text("Kein Ordner (aus Ordner entfernen)", fontWeight = FontWeight.Bold)
-                }
-                
-                Spacer(modifier = Modifier.height(4.dp))
+                Text("Vorhandene Ordner:", style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.height(2.dp))
 
-                val rawFolders = getFolders()
-                val folders = mutableListOf<String>()
-                if (!rawFolders.contains("Favoriten")) {
-                    folders.add("Favoriten")
-                }
-                folders.addAll(rawFolders.filter { it != "Favoriten" }.sorted())
-
-                if (folders.isNotEmpty()) {
-                    Text("Vorhandene Ordner:", style = MaterialTheme.typography.labelMedium)
-                    Spacer(modifier = Modifier.height(2.dp))
-                    folders.forEach { folder ->
-                        TextButton(
-                            onClick = {
-                                onNewFolderChange(folder)
-                            },
+                if (currentFolder != "Favoriten") {
+                    TextButton(
+                        onClick = { onNewFolderChange("Favoriten") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(
-                                    if (folder == "Favoriten") Icons.Default.Star else Icons.Default.Folder,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(folder)
-                            }
+                            Icon(
+                                Icons.Default.Star,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Favoriten", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                if (currentFolder != null) {
+                    TextButton(
+                        onClick = {
+                            onNewFolderChange("")
+                            onMove("")
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Kein Ordner (aus Ordner entfernen)", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                val rawFolders = getFolders()
+                val otherFolders = rawFolders.filter { it != "Favoriten" && it != currentFolder }.sorted()
+                otherFolders.forEach { folder ->
+                    TextButton(
+                        onClick = { onNewFolderChange(folder) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                Icons.Default.Folder,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(folder)
                         }
                     }
                 }

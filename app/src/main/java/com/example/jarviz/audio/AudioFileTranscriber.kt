@@ -37,6 +37,8 @@ object AudioFileTranscriber {
     @Volatile
     private var lastMissingModelToastMs = 0L
 
+    var onVoskMissingModel: (() -> Unit)? = null
+
     data class AudioInfo(
         val fileName: String,
         val durationSeconds: Long,
@@ -174,18 +176,13 @@ object AudioFileTranscriber {
         TranscribeResult(transcript, null)
     }
 
-    /** Zeigt (gedrosselt) einen Toast, wenn kein Sprachmodell installiert ist. */
+    /** Triggert den Callback, wenn kein Sprachmodell installiert ist. */
     private fun notifyMissingModel(context: Context) {
         val now = System.currentTimeMillis()
         if (now - lastMissingModelToastMs < 30_000) return
         lastMissingModelToastMs = now
         Handler(Looper.getMainLooper()).post {
-            Toast.makeText(
-                context,
-                "Kein Vosk-Sprachmodell installiert — Audio kann nicht transkribiert werden. " +
-                    "Bitte in den Einstellungen unter \"Audio-Transkription\" herunterladen.",
-                Toast.LENGTH_LONG
-            ).show()
+            onVoskMissingModel?.invoke()
         }
     }
 

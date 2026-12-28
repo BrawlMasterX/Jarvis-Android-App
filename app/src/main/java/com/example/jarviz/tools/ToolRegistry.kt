@@ -92,7 +92,6 @@ object ToolRegistry {
             classNames.add("com.example.jarviz.tools.WebSearchTool")
             classNames.add("com.example.jarviz.tools.ImageSearchTool")
             classNames.add("com.example.jarviz.tools.OpenUrlTool")
-            classNames.add("com.example.jarviz.tools.ReadAttachmentTool")
             classNames.add("com.example.jarviz.tools.GetTimeTool")
             classNames.add("com.example.jarviz.tools.MathSolveTool")
             classNames.add("com.example.jarviz.tools.UnitConvertTool")
@@ -124,7 +123,6 @@ object ToolRegistry {
             registerToolSafely { WebSearchTool() }
             registerToolSafely { ImageSearchTool() }
             registerToolSafely { OpenUrlTool() }
-            registerToolSafely { ReadAttachmentTool() }
             registerToolSafely { GetTimeTool() }
             registerToolSafely { MathSolveTool() }
             registerToolSafely { UnitConvertTool() }

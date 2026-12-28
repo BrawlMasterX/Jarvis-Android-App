@@ -8,9 +8,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.example.jarviz.data.AttachmentStore
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -83,6 +87,8 @@ class MainActivity : ComponentActivity() {
         chatViewModel.importFiles(uris)
     }
 
+
+
     private val cameraLauncher = registerForActivityResult(
         ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
@@ -154,7 +160,74 @@ fun MainScreen(
     sessionViewModel: SessionViewModel = hiltViewModel(),
     onAttachmentSourceRequest: ((AttachmentSource) -> Unit)? = null
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+
+    val showVoskDialog by chatViewModel.showVoskMissingDialog.collectAsState(initial = false)
+    if (showVoskDialog) {
+        AlertDialog(
+            onDismissRequest = { chatViewModel.dismissVoskMissingDialog() },
+            title = { Text("Kein Vosk-Sprachmodell installiert") },
+            text = { Text("Audio-Nachrichten oder -Dateien können ohne offline Vosk-Modell nicht transkribiert werden. Möchtest du jetzt in die Einstellungen wechseln, um das Modell herunterzuladen?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    chatViewModel.dismissVoskMissingDialog()
+                    context.startActivity(Intent(context, VoskSettingsActivity::class.java))
+                }) {
+                    Text("Herunterladen")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { chatViewModel.dismissVoskMissingDialog() }) {
+                    Text("Abbrechen")
+                }
+            }
+        )
+    }
+
+    var messageToEdit by remember { mutableStateOf<ChatMessage?>(null) }
+
+    val pickPhotosEditLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        if (uris.isNotEmpty() && messageToEdit != null) {
+            val session = chatViewModel.uiState.value.activeSession
+            if (session != null) {
+                scope.launch(Dispatchers.IO) {
+                    val imported = uris.mapNotNull { uri ->
+                        AttachmentStore.importPhoto(context, session.id, uri)
+                    }
+                    if (imported.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            messageToEdit = messageToEdit?.copy(attachments = messageToEdit!!.attachments + imported)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val openDocumentsEditLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty() && messageToEdit != null) {
+            val session = chatViewModel.uiState.value.activeSession
+            if (session != null) {
+                scope.launch(Dispatchers.IO) {
+                    val imported = uris.mapNotNull { uri ->
+                        AttachmentStore.importFile(context, session.id, uri)
+                    }
+                    if (imported.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            messageToEdit = messageToEdit?.copy(attachments = messageToEdit!!.attachments + imported)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
@@ -206,9 +279,7 @@ fun MainScreen(
         onDeleteMessage = { message ->
             chatViewModel.deleteMessage(message.id) { sessionViewModel.refreshSessionList() }
         },
-        onEditMessage = { message, newText, newAttachments ->
-            chatViewModel.editUserMessage(message.id, newText, newAttachments) { sessionViewModel.refreshSessionList() }
-        },
+        onEditRequest = { messageToEdit = it },
         onRegenerateMessage = { message ->
             chatViewModel.regenerateAiResponse(message.id) { sessionViewModel.refreshSessionList() }
         },
@@ -236,11 +307,39 @@ fun MainScreen(
             }
         }
     )
+
+    if (messageToEdit != null) {
+        EditMessageDialog(
+            initialText = messageToEdit!!.text,
+            attachments = messageToEdit!!.attachments,
+            onDismiss = { messageToEdit = null },
+            onConfirm = { newText, newAttachments ->
+                messageToEdit?.let { msg ->
+                    chatViewModel.editUserMessage(msg.id, newText, newAttachments) { sessionViewModel.refreshSessionList() }
+                }
+                messageToEdit = null
+            },
+            onRemoveAttachment = { attachment ->
+                // Anhang-Liste ist die Single Source of Truth hier in der Activity —
+                // Entfernen und Import ("+") mutationieren dieselbe messageToEdit-Liste.
+                messageToEdit = messageToEdit?.copy(
+                    attachments = messageToEdit!!.attachments.filterNot { it.id == attachment.id }
+                )
+            },
+            onAddPhoto = {
+                pickPhotosEditLauncher.launch("image/*")
+            },
+            onAddFile = {
+                openDocumentsEditLauncher.launch(arrayOf("*/*"))
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MainContent(
+    chatViewModel: ChatViewModel = hiltViewModel(),
     uiState: ChatUiState,
     sessions: List<ChatSession>,
     currentModel: ModelInfo,
@@ -258,7 +357,7 @@ fun MainContent(
     onMoveFolder: (String, String) -> Unit,
     onDeleteSession: (String) -> Unit,
     onDeleteMessage: (ChatMessage) -> Unit = {},
-    onEditMessage: (ChatMessage, String, List<Attachment>) -> Unit = { _, _, _ -> },
+    onEditRequest: (ChatMessage) -> Unit = {},
     onRegenerateMessage: (ChatMessage) -> Unit = {},
     onContinueMessage: (ChatMessage) -> Unit = {},
     onSwitchToSimulation: () -> Unit,
@@ -278,24 +377,50 @@ fun MainContent(
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    val showVoskDialog by chatViewModel.showVoskMissingDialog.collectAsState(initial = false)
+    if (showVoskDialog) {
+        AlertDialog(
+            onDismissRequest = { chatViewModel.dismissVoskMissingDialog() },
+            title = { Text("Kein Vosk-Sprachmodell installiert") },
+            text = { Text("Audio-Nachrichten oder -Dateien können ohne offline Vosk-Modell nicht transkribiert werden. Möchtest du jetzt in die Einstellungen wechseln, um das Modell herunterzuladen?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    chatViewModel.dismissVoskMissingDialog()
+                    context.startActivity(Intent(context, VoskSettingsActivity::class.java))
+                }) {
+                    Text("Herunterladen")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { chatViewModel.dismissVoskMissingDialog() }) {
+                    Text("Abbrechen")
+                }
+            }
+        )
+    }
+
+
     var textInput by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     var sessionToRename by remember { mutableStateOf<ChatSession?>(null) }
     var sessionToMoveFolder by remember { mutableStateOf<ChatSession?>(null) }
-    var messageToEdit by remember { mutableStateOf<ChatMessage?>(null) }
     var newTitleInput by remember { mutableStateOf("") }
     var newFolderInput by remember { mutableStateOf("") }
 
     var expandedFolders by remember {
         mutableStateOf(
-            sessions.mapNotNull { it.folder }.distinct().filter { FolderSettings.isAlwaysExpanded(context, it) }.toSet()
+            setOf("Favoriten") + sessions.mapNotNull { it.folder }.distinct().filter { FolderSettings.isAlwaysExpanded(context, it) }
         )
     }
     var folderForSettings by remember { mutableStateOf<String?>(null) }
     var isGeneratingRenameTitle by remember { mutableStateOf(false) }
     var renameTitleError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        expandedFolders = expandedFolders + "Favoriten"
+    }
 
     LaunchedEffect(uiState.activeSession?.id) {
         val activeFolder = uiState.activeSession?.folder
@@ -387,6 +512,7 @@ fun MainContent(
         SessionMoveFolderDialog(
             newFolder = newFolderInput,
             onNewFolderChange = { newFolderInput = it },
+            currentFolder = sessionToMoveFolder?.folder,
             getFolders = getFolders,
             onMove = { folder ->
                 sessionToMoveFolder?.let { onMoveFolder(it.id, folder) }
@@ -396,22 +522,6 @@ fun MainContent(
         )
     }
 
-    if (messageToEdit != null) {
-        EditMessageDialog(
-            initialText = messageToEdit!!.text,
-            initialAttachments = messageToEdit!!.attachments,
-            onDismiss = { messageToEdit = null },
-            onConfirm = { newText, newAttachments ->
-                messageToEdit?.let { msg ->
-                    onEditMessage(msg, newText, newAttachments)
-                }
-                messageToEdit = null
-            },
-            onAddAttachment = {
-                onAttachmentSourceRequest?.invoke(AttachmentSource.FILE)
-            }
-        )
-    }
 
     if (folderForSettings != null) {
         val targetFolder = folderForSettings!!
@@ -558,7 +668,7 @@ fun MainContent(
                             }
                         }
                     },
-                    onEditMessage = { msg -> messageToEdit = msg },
+                    onEditMessage = { msg -> onEditRequest(msg) },
                     onDeleteMessage = onDeleteMessage,
                     onRegenerateMessage = onRegenerateMessage,
                     onContinueMessage = onContinueMessage,

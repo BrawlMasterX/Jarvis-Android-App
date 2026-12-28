@@ -146,24 +146,33 @@ class WebSearchTool : Tool {
 
     private fun searchTopUrls(query: String, maxCandidates: Int = 8): List<SearchResultItem> {
         val searchUrl = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode(query, "UTF-8")}"
-        val response = Jsoup.connect(searchUrl)
-            .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-            .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
-            .timeout(2200)
-            .execute()
+        val response = runCatching {
+            Jsoup.connect(searchUrl)
+                .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
+                .timeout(3000)
+                .execute()
+        }.getOrNull() ?: runCatching {
+            Jsoup.connect("https://html.duckduckgo.com/html/")
+                .data("q", query)
+                .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                .timeout(3000)
+                .execute()
+        }.getOrNull()
 
-        if (response.statusCode() !in 200..299) return emptyList()
+        if (response == null || response.statusCode() !in 200..299) return emptyList()
 
         val doc = response.parse()
-        val elements = doc.select("div.result:not(.result--ad)")
+        val elements = doc.select("div.result:not(.result--ad), div.web-result, .result, div.results_links")
         val items = mutableListOf<SearchResultItem>()
 
         for (el in elements) {
             if (items.size >= maxCandidates) break
-            val titleEl = el.selectFirst("a.result__a") ?: continue
+            val titleEl = el.selectFirst("a.result__a, h2 a, .result__title a, a") ?: continue
             val title = titleEl.text().trim().ifBlank { "Ohne Titel" }
-            val cleanUrl = extractRealUrl(titleEl.attr("href")).trim()
-            val snippetEl = el.selectFirst("a.result__snippet")
+            val href = titleEl.attr("href")
+            val cleanUrl = extractRealUrl(href).trim()
+            val snippetEl = el.selectFirst("a.result__snippet, .result__snippet, .result__body, p")
             val snippet = snippetEl?.text()?.trim() ?: ""
 
             if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {

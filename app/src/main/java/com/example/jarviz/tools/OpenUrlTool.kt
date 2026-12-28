@@ -73,12 +73,25 @@ class OpenUrlTool : Tool {
 
     private fun fetchAndExtractText(url: String): String {
         return try {
-            val doc = Jsoup.connect(url)
+            val response = Jsoup.connect(url)
                 .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-                .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")
-                .timeout(5000)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8")
+                .header("Accept-Language", "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("Accept-Encoding", "gzip, deflate, br")
+                .header("Cache-Control", "no-cache")
+                .timeout(6000)
                 .followRedirects(true)
-                .get()
+                .ignoreHttpErrors(true)
+                .execute()
+
+            if (response.statusCode() == 403 || response.statusCode() == 401) {
+                return "Fehler beim Aufrufen der URL $url: HTTP error Status=${response.statusCode()} Forbidden/Unauthorized. Diese Webseite (z. B. mit Bot-Schutz oder Cloudflare) blockiert automatisierte Zugriffe. Bitte den Nutzer bitten, den Text direkt einzufügen."
+            }
+            if (response.statusCode() !in 200..299) {
+                return "Fehler beim Aufrufen der URL $url: HTTP error Status=${response.statusCode()}"
+            }
+
+            val doc = response.parse()
 
             // Typisches Rauschen vor der Textextraktion entfernen
             doc.select("script, style, noscript, iframe, svg, nav, footer, header, aside, form").remove()

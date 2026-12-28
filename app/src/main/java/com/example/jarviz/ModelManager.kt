@@ -840,11 +840,7 @@ class ModelManager(private val context: Context) {
 
     suspend fun testCurrentEngine(): Result<String> {
         ensureEngineLoaded()
-        return if (chatEngine is OllamaChatEngine) {
-            chatEngine.testConnection()
-        } else {
-            Result.success("Not an Ollama engine")
-        }
+        return chatEngine.testConnection()
     }
 
     private fun loadPersistedModel() {

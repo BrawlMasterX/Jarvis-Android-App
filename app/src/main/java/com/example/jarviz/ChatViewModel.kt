@@ -72,11 +72,25 @@ class ChatViewModel @Inject constructor(
 
     val modelStatus: StateFlow<ModelStatusInfo> = modelManager.modelStatus
 
+    private val _showVoskMissingDialog = MutableStateFlow(false)
+    val showVoskMissingDialog: StateFlow<Boolean> = _showVoskMissingDialog.asStateFlow()
+
+    fun showVoskMissingDialog() {
+        _showVoskMissingDialog.value = true
+    }
+
+    fun dismissVoskMissingDialog() {
+        _showVoskMissingDialog.value = false
+    }
+
     private var activeGenerationJob: Job? = null
 
     init {
         observeLoading()
         createNewChat()
+        com.example.jarviz.audio.AudioFileTranscriber.onVoskMissingModel = {
+            showVoskMissingDialog()
+        }
     }
 
     fun extendModelTimer() {
@@ -400,45 +414,28 @@ class ChatViewModel @Inject constructor(
             val index = currentSession.messages.indexOfFirst { it.id == messageId }
             if (index == -1) return@synchronized
 
-            // Truncate messages after this point
-            // Anhänge der gekappten Nachrichten vor dem Entfernen vom Disk löschen (Leak-Schutz, analog deleteMessage).
+            // Truncate messages from index onwards
+            val keptFileNames = newAttachments.map { it.fileName }.toSet()
+            val oldMsg = currentSession.messages[index]
+            deleteAttachmentsOf(currentSession.id, oldMsg.attachments.filter { it.fileName !in keptFileNames })
+
             deleteAttachmentsOf(
                 currentSession.id,
                 currentSession.messages.subList(index + 1, currentSession.messages.size).flatMap { it.attachments }
             )
-            while (currentSession.messages.size > index + 1) {
+            while (currentSession.messages.size > index) {
                 currentSession.messages.removeAt(currentSession.messages.size - 1)
             }
-
-            // Update user message text and attachments
-            val oldMsg = currentSession.messages[index]
-            // Alte Anhänge, die nicht in die neue Liste übernommen werden, vom Disk löschen.
-            val keptFileNames = newAttachments.map { it.fileName }.toSet()
-            deleteAttachmentsOf(currentSession.id, oldMsg.attachments.filter { it.fileName !in keptFileNames })
-            currentSession.messages[index] = oldMsg.copy(text = newText, attachments = newAttachments)
         }
 
         currentSession.lastUpdated = System.currentTimeMillis()
         sessionManager.updateSession(currentSession)
+        
+        val updatedHistory = synchronized(currentSession.messages) { currentSession.messages.toList() }
+        _uiState.update { it.copy(chatHistory = updatedHistory) }
         onSessionUpdated()
 
-        // Re-generate response
-        val updatedUserMsgText = synchronized(currentSession.messages) {
-            currentSession.messages.lastOrNull()?.text ?: ""
-        }
-        val updatedAttachments = synchronized(currentSession.messages) {
-            currentSession.messages.lastOrNull()?.attachments ?: emptyList()
-        }
-
-        if (updatedUserMsgText.isNotBlank() || updatedAttachments.isNotEmpty()) {
-            // Remove the last message from session object so sendMessageUseCase can re-add it cleanly
-            synchronized(currentSession.messages) {
-                if (currentSession.messages.isNotEmpty()) {
-                    currentSession.messages.removeAt(currentSession.messages.size - 1)
-                }
-            }
-            sendMessage(updatedUserMsgText, onSessionUpdated, updatedAttachments)
-        }
+        sendMessage(newText, onSessionUpdated, newAttachments)
     }
 
     fun regenerateAiResponse(aiMessageId: String, onSessionUpdated: () -> Unit = {}) {
@@ -447,6 +444,7 @@ class ChatViewModel @Inject constructor(
         val currentSession = _uiState.value.activeSession ?: return
 
         var promptToReRun: String? = null
+        var userAttachments: List<Attachment> = emptyList()
         synchronized(currentSession.messages) {
             val index = currentSession.messages.indexOfFirst { it.id == aiMessageId }
             if (index == -1) return@synchronized
@@ -459,11 +457,15 @@ class ChatViewModel @Inject constructor(
 
             if (userIndex >= 0) {
                 promptToReRun = currentSession.messages[userIndex].text
-                // Anhänge der entfernten Nachrichten vor dem Truncate vom Disk löschen
-                // (Leak-Schutz, analog deleteMessage).
+                userAttachments = currentSession.messages[userIndex].attachments
+                // Anhänge der NACHFOLGENDEN (entfernten) Nachrichten vom Disk löschen
+                // (Leak-Schutz, analog deleteMessage). Die Anhänge der Nutzernachricht
+                // selbst (userIndex) MÜSSEN auf dem Disk bleiben: sendMessage hängt
+                // dieselben Attachment-Metadaten erneut an; buildWorkingContext
+                // liest die Bild-Bytes für die Übergabe ans Modell (runtimeImages) von der Platte.
                 deleteAttachmentsOf(
                     currentSession.id,
-                    currentSession.messages.subList(userIndex, currentSession.messages.size).flatMap { it.attachments }
+                    currentSession.messages.subList(userIndex + 1, currentSession.messages.size).flatMap { it.attachments }
                 )
                 // Truncate everything from userIndex onwards
                 while (currentSession.messages.size > userIndex) {
@@ -472,11 +474,11 @@ class ChatViewModel @Inject constructor(
             }
         }
 
-        if (promptToReRun != null && promptToReRun!!.isNotBlank()) {
+        if (promptToReRun != null && (promptToReRun!!.isNotBlank() || userAttachments.isNotEmpty())) {
             currentSession.lastUpdated = System.currentTimeMillis()
             sessionManager.updateSession(currentSession)
             onSessionUpdated()
-            sendMessage(promptToReRun!!, onSessionUpdated)
+            sendMessage(promptToReRun!!, onSessionUpdated, userAttachments)
         }
     }
 
@@ -548,17 +550,19 @@ class ChatViewModel @Inject constructor(
                 )
             }
             val currentSession = _uiState.value.activeSession
+            // Anhänge der letzten Nutzernachricht mitnehmen — die Datei-Bytes bleiben
+            // absichtlich auf dem Disk (kein deleteAttachmentsOf!), damit der Auto-Reroll
+            // Bilder korrekt als Bild (runtimeImages) statt als verlorene Datei senden kann.
+            var attachmentsToResend: List<Attachment> = emptyList()
             if (currentSession != null) {
                 synchronized(currentSession.messages) {
                     if (currentSession.messages.isNotEmpty() && currentSession.messages.last().isUser) {
                         val removedMsg = currentSession.messages.removeAt(currentSession.messages.size - 1)
-                        // Anhänge der entfernten Nutzernachricht vom Disk löschen
-                        // (Leak-Schutz, analog deleteMessage).
-                        deleteAttachmentsOf(currentSession.id, removedMsg.attachments)
+                        attachmentsToResend = removedMsg.attachments
                     }
                 }
             }
-            sendMessage(promptToResend, onSessionUpdated)
+            sendMessage(promptToResend, onSessionUpdated, attachmentsToResend)
         }
     }
 

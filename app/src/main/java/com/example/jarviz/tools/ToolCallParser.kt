@@ -208,93 +208,80 @@ object ToolCallParser {
     }
 
     fun parseAllToolCalls(text: String): List<ParsedToolCall> {
-        // Denkblöcke vor der Erfassung von Tool-Calls entfernen, um halluzinierte Calls in <think> zu ignorieren
         val textWithoutThink = THINK_BLOCK_REGEX.replace(text, "")
         val result = mutableListOf<ParsedToolCall>()
-        val matches = OPEN_TAG_REGEX.findAll(textWithoutThink)
+        val matches = OPEN_TAG_REGEX.findAll(textWithoutThink).toList()
 
-        for (match in matches) {
+        var i = 0
+        while (i < matches.size) {
+            val match = matches[i]
             val rawTag = match.groupValues[1]
             val tag = normalizeTag(rawTag)
 
-            // Nur registrierte oder typische Tool-Tags verarbeiten
             val isKnownTag = ToolRegistry.getTool(tag) != null || tag in FALLBACK_KNOWN_TAGS
-            if (!isKnownTag) continue
+            if (!isKnownTag) {
+                i++
+                continue
+            }
 
             val tagStartIndex = match.range.first
             val openTagEndIndex = match.range.last + 1
 
-            val balancedJsonResult = extractBalancedJson(textWithoutThink, openTagEndIndex)
-            var jsonContent: String
-            var fullMatch: String
-            var matchEndIndex: Int
+            val nextOpenTagIndex = if (i + 1 < matches.size) {
+                val nextTag = normalizeTag(matches[i + 1].groupValues[1])
+                if (ToolRegistry.getTool(nextTag) != null || nextTag in FALLBACK_KNOWN_TAGS) {
+                    matches[i + 1].range.first
+                } else null
+            } else null
 
+            val balancedJsonResult = extractBalancedJson(textWithoutThink, openTagEndIndex)
             if (balancedJsonResult != null) {
-                jsonContent = balancedJsonResult.first
+                val jsonContent = balancedJsonResult.first
                 var currentEnd = balancedJsonResult.second
 
-                // Nach optionalem Schließ-Tag suchen
                 val remainingText = textWithoutThink.substring(currentEnd)
                 val closingTagRegex = Regex("""^\s*</[a-zA-Z0-9_:-]+>""")
                 val closingMatch = closingTagRegex.find(remainingText)
+
                 if (closingMatch != null) {
                     currentEnd += closingMatch.range.last + 1
+                    val matchEndIndex = currentEnd
+
+                    if (nextOpenTagIndex == null || nextOpenTagIndex >= matchEndIndex) {
+                        val fullMatch = textWithoutThink.substring(tagStartIndex, matchEndIndex)
+                        val cleanedJsonContent = jsonContent
+                            .replace(Regex("""</[a-zA-Z0-9_:-]+>"""), "")
+                            .trim()
+
+                        var jsonArgs = try {
+                            JSONObject(cleanedJsonContent)
+                        } catch (e: Exception) {
+                            safeLogW("Fehler beim Parsen von JSON in Tag <$tag>: $jsonContent", e)
+                            null
+                        }
+
+                        if (jsonArgs == null) {
+                            jsonArgs = argsFromKeyValues(jsonContent)
+                        }
+                        if (jsonArgs == null && cleanedJsonContent.isNotBlank() && !cleanedJsonContent.startsWith("{")) {
+                            jsonArgs = JSONObject().put(ToolArgs.CANONICAL_KEY, cleanedJsonContent)
+                        }
+                        jsonArgs = ToolArgs.canonicalize(jsonArgs)
+
+                        result.add(
+                            ParsedToolCall(
+                                tag = tag,
+                                jsonContent = jsonContent,
+                                jsonArgs = jsonArgs,
+                                fullMatchedText = fullMatch,
+                                startIndex = tagStartIndex,
+                                endIndex = matchEndIndex,
+                            )
+                        )
+                    }
                 }
-                matchEndIndex = currentEnd
-                fullMatch = textWithoutThink.substring(tagStartIndex, matchEndIndex)
-            } else {
-                // Fallback: non-greedy Regex-Matching für unvollständiges/fehlerhaftes JSON
-                val fallbackMatch = TOOL_TAG_FALLBACK_REGEX.find(textWithoutThink, tagStartIndex)
-                if (fallbackMatch != null && fallbackMatch.range.first == tagStartIndex) {
-                    jsonContent = fallbackMatch.groupValues[2]
-                    fullMatch = fallbackMatch.value
-                    matchEndIndex = fallbackMatch.range.last + 1
-                } else {
-                    continue
-                }
             }
-
-            if (jsonContent.isBlank()) continue
-
-            // Bereinige fehlerhafte, halluzinierte Schließ-Tags innerhalb des JSON-Strings
-            val cleanedJsonContent = jsonContent
-                .replace(Regex("""</[a-zA-Z0-9_:-]+>"""), "")
-                .trim()
-
-            var jsonArgs = try {
-                JSONObject(cleanedJsonContent)
-            } catch (e: Exception) {
-                safeLogW("Fehler beim Parsen von JSON in Tag <$tag>: $jsonContent", e)
-                null
-            }
-
-            // Fallback-Extraktion, falls JSONObject() bei fehlerhaft formatierter KI-Ausgabe fehlschlägt.
-            // Einheitlich für alle Tools: unified Regex + kanonischer Key "text".
-            if (jsonArgs == null) {
-                jsonArgs = argsFromKeyValues(jsonContent)
-            }
-
-            // Fallback 2: Wenn der Inhalt kein JSON ist (z. B. <open:url>https://example.com</open:url>
-            // oder <web:search>Suchbegriff</web:search>), nutze den rohen Text direkt als kanonischen Wert.
-            if (jsonArgs == null && cleanedJsonContent.isNotBlank() && !cleanedJsonContent.startsWith("{")) {
-                jsonArgs = JSONObject().put(ToolArgs.CANONICAL_KEY, cleanedJsonContent)
-            }
-
-            // Args kanonisieren: einheitlicher Schlüssel "text" für ALLE Tools.
-            // Wird kein Wert erkannt, bleiben die Original-Args stehen — das Tool
-            // gibt dann eine korrigierende Fehlermeldung ans Modell zurück.
-            jsonArgs = ToolArgs.canonicalize(jsonArgs)
-
-            result.add(
-                ParsedToolCall(
-                    tag = tag,
-                    jsonContent = jsonContent,
-                    jsonArgs = jsonArgs,
-                    fullMatchedText = fullMatch,
-                    startIndex = tagStartIndex,
-                    endIndex = matchEndIndex,
-                )
-            )
+            i++
         }
 
         return result
@@ -333,36 +320,75 @@ object ToolCallParser {
     }
 
     /**
-     * Entfernt Tool-Tags aus dem Text zur sauberen Anzeige:
-     * vollständige <tag>{...}</tag>-Aufrufe, verwaiste Einzel-Tags, abgeschnittene Schließ-Tags,
-     * unvollständige Aufrufe am Textende und State-Tags (z. B. <think:active></think:active>).
+     * Entfernt valide Tool-Tags aus dem Text zur sauberen Anzeige.
+     * Während des Streamings (isStreaming = true) wird ab einem erkannten Tool-/State-Tag
+     * alles bis zum Textende verborgen (Buffering): Erst wenn der Schließ-Tag eintrifft,
+     * ist der Call vollständig und wird entfernt; endet die Generierung ohne Schließ-Tag,
+     * wird der Text per isStreaming = false als normaler Fließtext ausgegeben —
+     * alles auf einmal, keine Nachbearbeitung.
      */
-    fun removeToolCalls(text: String): String {
+    fun removeToolCalls(text: String, isStreaming: Boolean = false): String {
         val withoutThink = THINK_BLOCK_REGEX.replace(text, "")
-        val cleaned = TOOL_TAG_FALLBACK_REGEX.replace(withoutThink, "")
-        val withoutOrphans = ORPHAN_TOOL_TAG_REGEX.replace(cleaned, "")
-        val withoutStateTags = STATE_TAG_REGEX.replace(withoutOrphans, "")
-        val danglingRegex = Regex("""<([a-zA-Z0-9_:-]+)>\s*\{.*$""", RegexOption.DOT_MATCHES_ALL)
-        val withoutDangling = danglingRegex.replace(withoutStateTags, "")
-        // Trailing abgeschnittene Schließ- oder Öffnungs-Tags am Textende entfernen (z. B. </web:search oder </set_title)
-        val trailingTruncatedRegex = Regex("""</?[a-zA-Z0-9_:-]*$""")
-        val withoutTrailing = trailingTruncatedRegex.replace(withoutDangling, "").trim()
+        val validCalls = parseAllToolCalls(text)
+        var cleaned = withoutThink
+        for (call in validCalls) {
+            cleaned = cleaned.replace(call.fullMatchedText, "")
+        }
+        val withoutStateTags = STATE_TAG_REGEX.replace(cleaned, "")
 
-        val lines = withoutTrailing.lines().toMutableList()
-        while (lines.isNotEmpty()) {
-            val lastLine = lines.last().trim()
-            val isLeakedJson = (lastLine.startsWith("{") && lastLine.endsWith("}")) ||
-                    lastLine.contains("\"title\"") ||
-                    lastLine.contains("\"text\"") ||
-                    lastLine.startsWith("title:") ||
-                    lastLine.startsWith("text:")
-            if (isLeakedJson) {
-                lines.removeAt(lines.size - 1)
-            } else {
-                break
+        if (isStreaming) {
+            // BUFFERING: Ab einem erkannten Tool-/State-Tag wird alles verborgen, bis der
+            // Call aufgelöst ist (Schließ-Tag trifft ein => Call ist vollständig und wurde
+            // von parseAllToolCalls entfernt). So landet NIEMALS Rohtext eines laufenden
+            // Tool-Calls in der sichtbaren Blase.
+            val pendingTagStart = findPendingToolTagStart(withoutStateTags)
+            if (pendingTagStart != null) {
+                return withoutStateTags.substring(0, pendingTagStart).trim()
             }
         }
-        return lines.joinToString("\n").trim()
+
+        return withoutStateTags.trim()
+    }
+
+    /** Alle bekannten Tag-Namen-Varianten (inkl. Namens-Umschreibungen), kleingeschrieben. */
+    private fun pendingTagVariants(): List<String> =
+        (ToolRegistry.getAllTags() + setOf(
+            "web:search", "web_search", "web-search",
+            "open:url", "open_url", "open-url",
+            "get:time", "get_time", "tool_call"
+        ))
+            .flatMap { listOf(it, it.replace(':', '_'), it.replace('-', ':'), it.replace(':', '-')) }
+            .map { it.lowercase() }
+            .toSet()
+            .toList()
+
+    /**
+     * Startposition eines erkannten Tool-/State-Tags, der noch NICHT aufgelöst ist
+     * (sein Schließ-Tag ist noch nicht im Text) — oder null, wenn alles aufgelöst ist.
+     *
+     * Prüft dynamisch gegen die AKTUELLE Registry und erkennt sowohl Teil-Tags am
+     * Textende (<rand, <random:i) als auch vollständige Öffnungs-Tags (<random:int>),
+     * deren Inhalt/Schließ-Tag noch nicht gestreamt wurde.
+     */
+    private fun findPendingToolTagStart(text: String): Int? {
+        val variants = pendingTagVariants()
+        var idx = text.indexOf('<')
+        while (idx != -1) {
+            // Tag-Namen-Ende: '>', Zeilenende oder Whitespace
+            var end = idx + 1
+            while (end < text.length) {
+                val c = text[end]
+                if (c == '>' || c.isWhitespace()) break
+                end++
+            }
+            var name = text.substring(idx + 1, end).lowercase()
+            if (name.startsWith("/")) name = name.substring(1)
+            if (name.isNotEmpty() && variants.any { it.startsWith(name) }) {
+                return idx
+            }
+            idx = text.indexOf('<', idx + 1)
+        }
+        return null
     }
 
     /** State-Tags aller ThinkModeState-Spezifikationen inkl. Namens-Varianten. */

@@ -61,7 +61,7 @@ import com.example.jarviz.R
 import coil.compose.AsyncImage
 import com.example.jarviz.ChatMessage
 import com.example.jarviz.model.Attachment
-import com.example.jarviz.model.AttachmentType
+
 import com.example.jarviz.tools.MathEngine
 import com.example.jarviz.data.AttachmentStore
 import com.example.jarviz.util.FileUtil
@@ -770,8 +770,10 @@ fun MessageAttachmentRow(
     val context = LocalContext.current
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val photos = attachments.filter { it.type == AttachmentType.PHOTO }
-        val files = attachments.filter { it.type == AttachmentType.FILE }
+        // normalizePhoto: Anhänge gelten als Foto, wenn TYP, Mime ODER Endung darauf
+        // deuten — so bleibt die Miniatur-Anzeige auch nach Reroll/Datei-Import erhalten.
+        val photos = attachments.filter { AttachmentStore.isPhotoAttachment(it) }
+        val files = attachments.filter { !AttachmentStore.isPhotoAttachment(it) }
 
         if (photos.isNotEmpty()) {
             Row(
@@ -885,13 +887,19 @@ fun PhotoChip(photo: Attachment, onPrimaryContent: Boolean) {
 @Composable
 fun EditMessageDialog(
     initialText: String,
-    initialAttachments: List<Attachment>,
+    /**
+     * Die Anhang-Liste ist die Single Source of Truth und wird vom Aufrufer
+     * verwaltet (nicht im Dialog gespiegelt!). So kann weder das Entfernen per
+     * rotem X noch ein neuer Import über "+" den anderen verloren gehen.
+     */
+    attachments: List<Attachment>,
     onDismiss: () -> Unit,
     onConfirm: (String, List<Attachment>) -> Unit,
-    onAddAttachment: () -> Unit = {}
+    onRemoveAttachment: (Attachment) -> Unit = {},
+    onAddPhoto: () -> Unit = {},
+    onAddFile: () -> Unit = {}
 ) {
-    var editedText by remember { mutableStateOf(initialText) }
-    var currentAttachments by remember { mutableStateOf(initialAttachments) }
+    var editedText by remember(initialText) { mutableStateOf(initialText) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -915,10 +923,10 @@ fun EditMessageDialog(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text("Anhänge:", style = MaterialTheme.typography.labelMedium)
                 Spacer(modifier = Modifier.height(4.dp))
-                if (currentAttachments.isEmpty()) {
+                if (attachments.isEmpty()) {
                     Text("Keine Anhänge", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                 } else {
-                    currentAttachments.forEach { att ->
+                    attachments.forEach { att ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -928,7 +936,7 @@ fun EditMessageDialog(
                         ) {
                             Text(att.originalName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f))
                             IconButton(onClick = {
-                                currentAttachments = currentAttachments.filterNot { it.id == att.id }
+                                onRemoveAttachment(att)
                             }) {
                                 Icon(Icons.Default.Close, contentDescription = "Entfernen", tint = MaterialTheme.colorScheme.error)
                             }
@@ -936,18 +944,34 @@ fun EditMessageDialog(
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(onClick = onAddAttachment) {
-                    Icon(Icons.Default.AttachFile, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Anhang hinzufügen")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onAddPhoto,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.AttachFile, contentDescription = null)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Foto")
+                    }
+                    OutlinedButton(
+                        onClick = onAddFile,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.AttachFile, contentDescription = null)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Datei")
+                    }
                 }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (editedText.isNotBlank() || currentAttachments.isNotEmpty()) {
-                        onConfirm(editedText, currentAttachments)
+                    if (editedText.isNotBlank() || attachments.isNotEmpty()) {
+                        onConfirm(editedText, attachments)
                     }
                 }
             ) {

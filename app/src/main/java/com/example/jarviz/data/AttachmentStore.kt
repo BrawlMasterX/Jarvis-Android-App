@@ -47,6 +47,21 @@ object AttachmentStore {
         return ext in AUDIO_EXTENSIONS || mime.startsWith("audio/")
     }
 
+    /**
+     * True, wenn der Anhang ein BILD ist — unabhängig davon, ob er beim Import
+     * als PHOTO oder FILE metastriert wurde (z.B. Foto über den Datei-Picker
+     * gewählt oder aus einer alten Session). Anzeige (Thumbnail) und
+     * Modell-Übergabe (runtimeImages) orientieren sich daran, damit Bilder
+     * nie fälschlich als "Datei" behandelt werden.
+     */
+    fun isPhotoAttachment(att: Attachment): Boolean {
+        if (att.type == AttachmentType.PHOTO) return true
+        val mime = att.mimeType?.lowercase() ?: ""
+        if (mime.startsWith("image/")) return true
+        val ext = att.originalName.substringAfterLast('.', "").lowercase()
+        return ext in IMAGE_EXTENSIONS
+    }
+
     fun attachmentsDir(context: Context, sessionId: String): File =
         File(context.filesDir, "attachments/$sessionId").apply { mkdirs() }
 
@@ -54,11 +69,15 @@ object AttachmentStore {
         File(attachmentsDir(context, sessionId), fileName)
 
     fun findAttachmentFile(context: Context, fileName: String): File? {
+        if (fileName.isBlank()) return null
         val root = File(context.filesDir, "attachments")
         if (!root.exists()) return null
+        val targetName = fileName.substringAfterLast('/')
         root.walkTopDown().forEach { file ->
-            if (file.isFile && file.name == fileName) {
-                return file
+            if (file.isFile) {
+                if (file.name == targetName || file.name == fileName || file.name.endsWith(targetName) || targetName.endsWith(file.name)) {
+                    return file
+                }
             }
         }
         return null

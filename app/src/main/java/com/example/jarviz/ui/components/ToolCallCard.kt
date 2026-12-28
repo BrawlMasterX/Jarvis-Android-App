@@ -142,8 +142,8 @@ private fun ToolCallRow(record: ToolCallRecord) {
                 }
             }
 
-            // Internet-Bilder direkt anzeigen (sofort nach Tool-Aufruf, ohne Ausklappen), nebeneinander scrollbar
-            if (webMeta.images.isNotEmpty() && record.status == ToolCallStatus.SUCCESS) {
+            // Internet-Bilder direkt anzeigen (NUR bei ImageSearch, NIEMALS bei WebSearch)
+            if (record.tag != "web:search" && record.tag != "web_search" && webMeta.images.isNotEmpty() && record.status == ToolCallStatus.SUCCESS) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
