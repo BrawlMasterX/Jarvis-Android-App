@@ -231,9 +231,21 @@ class ChatViewModel @Inject constructor(
                 val session = sessionManager.getSession(sessionId) ?: continue
                 val result = ChatTitleGenerator.generateTitle(modelManager, session.messages)
                 result.onSuccess { newTitle ->
-                    // Mutiert das gecachte Session-Objekt (dasselbe Referenz-Objekt, das
-                    // auch im UI-State hängt) und persisted den Titel.
-                    sessionManager.updateSessionTitle(sessionId, newTitle, isInitialSimulationTitle = false)
+                    session.title = newTitle
+                    session.isInitialSimulationTitle = false
+                    sessionManager.updateSessionTitle(
+                        sessionId,
+                        newTitle,
+                        isInitialSimulationTitle = false
+                    )
+                    if (_uiState.value.activeSession?.id == sessionId) {
+                        _uiState.update { state ->
+                            state.copy(
+                                activeSession = session,
+                                titleGenerationError = null
+                            )
+                        }
+                    }
                     onSessionUpdated()
                 }.onFailure {
                     Log.w("ChatViewModel", "Aufgeschobene Titel-Generierung für $sessionId fehlgeschlagen: ${it.message}")
