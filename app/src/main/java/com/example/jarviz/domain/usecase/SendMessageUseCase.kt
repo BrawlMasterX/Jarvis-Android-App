@@ -68,12 +68,14 @@ class SendMessageUseCase @Inject constructor(
      * Schließt die Schließ-Tags nur echter TOOLS ab (nicht der State-Tags!).
      * State-Tags wie <think:active> dürfen die Generierung niemals beenden —
      * sonst wäre die Antwort ab der State-Wechsel-Stelle leer.
+     *
+     * BEWUSST COMPUTED (nicht lazy gecacht): zur Laufzeit neu registrierte Tools
+     * (z. B. Tasker-Tools aus den Einstellungen) wirken sofort beim Hard-Stop.
      */
-    private val toolClosingTags: List<String> by lazy {
-        ToolRegistry.getToolTags().flatMap { tag ->
+    private val toolClosingTags: List<String>
+        get() = ToolRegistry.getToolTags().flatMap { tag ->
             listOf(tag, tag.replace(':', '_'), tag.replace(':', '-')).map { "</$it>" }
         }
-    }
 
     /** Clientseitiger Hard-Stop: wirft, sobald ein vollständiger Tool-Call im Stream landet. */
     private class ToolCallStopSignal : Exception("Vollständiger Tool-Call empfangen — Generierung clientseitig gestoppt")

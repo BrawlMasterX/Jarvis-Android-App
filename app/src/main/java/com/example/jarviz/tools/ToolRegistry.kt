@@ -157,6 +157,15 @@ object ToolRegistry {
     }
 
     /**
+     * Entfernt ein Tool wieder aus der Registry (z. B. beim Löschen eines
+     * nutzerdefinierten Tasker-Tools über die Einstellungen).
+     */
+    fun unregisterTool(tag: String) {
+        tools.remove(tag)
+        safeLogD(TAG, "Tool entfernt: <$tag>")
+    }
+
+    /**
      * Registriert einen State-Tag, der bei der Tool-Erkennung berücksichtigt werden soll.
      */
     fun registerStateTag(tag: String) {

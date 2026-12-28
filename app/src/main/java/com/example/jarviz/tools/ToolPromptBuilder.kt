@@ -30,7 +30,12 @@ object ToolPromptBuilder {
             sb.append("MEHRFACH-NUTZUNG: Du darfst Werkzeuge auch MEHRMALS NACHEINANDER in aufeinanderfolgenden Schritten aufrufen (z.B. mehrere Websuchen nacheinander für verschiedene Quellen, oder mehrere mathematische Berechnungen schrittweise).\n\n")
 
             for (spec in tools) {
-                sb.append("- <${spec.tag}>{\"${ToolArgs.CANONICAL_KEY}\":\"...\"}</${spec.tag}> — ${spec.description}\n")
+                if (spec.parameters.isEmpty()) {
+                    // Paramaterloses Tool (z. B. Tasker): Call-Format ohne JSON-Inhalt.
+                    sb.append("- <${spec.tag}></${spec.tag}> — ${spec.description} (ohne Parameter)\n")
+                } else {
+                    sb.append("- <${spec.tag}>{\"${ToolArgs.CANONICAL_KEY}\":\"...\"}</${spec.tag}> — ${spec.description}\n")
+                }
             }
 
             val ruleBlocks = tools

@@ -235,6 +235,33 @@ object ToolCallParser {
             } else null
 
             val balancedJsonResult = extractBalancedJson(textWithoutThink, openTagEndIndex)
+
+            // PARAMATERLOSE TOOLS (parameters = emptyMap(), z. B. Tasker-Tools):
+            // Deren Calls werden auch OHNE JSON-Inhalt akzeptiert —
+            // <tasker:name></tasker:name> oder <tasker:name> reichen aus.
+            // Liefert die KI trotzdem JSON mit, wird der normale JSON-Pfad genutzt.
+            val registryTool = ToolRegistry.getTool(tag)
+            if (balancedJsonResult == null && registryTool != null && registryTool.parameters.isEmpty()) {
+                var paramlessEnd = openTagEndIndex
+                val closingRegex = Regex("""^\s*</[a-zA-Z0-9_:-]+>""")
+                val closingMatch = closingRegex.find(textWithoutThink.substring(paramlessEnd))
+                if (closingMatch != null) {
+                    paramlessEnd += closingMatch.range.last + 1
+                }
+                result.add(
+                    ParsedToolCall(
+                        tag = tag,
+                        jsonContent = "{}",
+                        jsonArgs = JSONObject(),
+                        fullMatchedText = textWithoutThink.substring(tagStartIndex, paramlessEnd),
+                        startIndex = tagStartIndex,
+                        endIndex = paramlessEnd,
+                    )
+                )
+                i++
+                continue
+            }
+
             if (balancedJsonResult != null) {
                 val jsonContent = balancedJsonResult.first
                 var currentEnd = balancedJsonResult.second

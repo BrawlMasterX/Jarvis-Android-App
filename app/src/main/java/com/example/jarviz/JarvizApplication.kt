@@ -16,6 +16,9 @@ class JarvizApplication : Application(), Application.ActivityLifecycleCallbacks 
         com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(this)
         registerActivityLifecycleCallbacks(this)
         NotificationHelper.createNotificationChannel(this)
+        // Nutzerdefinierte Tasker-Tools (Intent-Trigger) aus den Einstellungen laden —
+        // danach stehen sie automatisch in Registry, Prompt und Parser.
+        com.example.jarviz.tools.TaskerStore.registerAll(this)
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}

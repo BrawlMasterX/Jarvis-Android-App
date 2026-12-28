@@ -6,9 +6,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,6 +21,8 @@ import androidx.compose.ui.unit.dp
 import com.example.jarviz.tools.ToolApprovalMode
 import com.example.jarviz.tools.ToolRegistry
 import com.example.jarviz.tools.ToolSecurityLevel
+import com.example.jarviz.tools.TaskerStore
+import com.example.jarviz.tools.TaskerToolDef
 import com.example.jarviz.tools.ToolSecurityManager
 import com.example.jarviz.ui.theme.JarvizTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -51,6 +55,10 @@ fun ToolSettingsScreen(
 ) {
     val context = LocalContext.current
     val registeredTools = remember { ToolRegistry.getRegisteredTools() }
+
+    // Nutzerdefinierte Tasker-Tools (Intent-Trigger) — live aus der Persistenz.
+    var taskerTools by remember { mutableStateOf(TaskerStore.load(context)) }
+    var showAddTaskerDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -117,7 +125,71 @@ fun ToolSettingsScreen(
             item {
                 ApprovalModeCard(context, ToolSecurityLevel.CRITICAL, registeredTools)
             }
+
+            item {
+                Text(
+                    text = "Tasker (Eigene Intent-Tools)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 4.dp)
+                )
+            }
+
+            item {
+                Text(
+                    text = "Eigene Trigger, die die KI per <tasker:name></tasker:name> aufrufen kann. " +
+                        "Jedes Tool sendet beim Auslösen einen Intent mit der Action " +
+                        "com.example.jarviz.action.TASKER_<NAME> (Parameter: keine).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
+                )
+            }
+
+            item {
+                OutlinedButton(
+                    onClick = { showAddTaskerDialog = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Tasker-Tool hinzufügen")
+                }
+            }
+
+            if (taskerTools.isEmpty()) {
+                item {
+                    Text(
+                        text = "Noch keine Tasker-Tools angelegt.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+            }
+
+            items(taskerTools) { def ->
+                TaskerToolCard(
+                    def = def,
+                    onDelete = {
+                        TaskerStore.remove(context, def.name)
+                        taskerTools = TaskerStore.load(context)
+                    }
+                )
+            }
         }
+    }
+
+    if (showAddTaskerDialog) {
+        AddTaskerDialog(
+            onDismiss = { showAddTaskerDialog = false },
+            onConfirm = { name, description ->
+                val ok = TaskerStore.add(context, TaskerToolDef(name, description))
+                if (ok) {
+                    taskerTools = TaskerStore.load(context)
+                    showAddTaskerDialog = false
+                }
+                ok
+            }
+        )
     }
 }
 
@@ -180,6 +252,96 @@ private fun ApprovalModeCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Dialog zum Anlegen eines neuen Tasker-Tools (Name nur Buchstaben + Beschreibung). */
+@Composable
+private fun AddTaskerDialog(
+    onDismiss: () -> Unit,
+    /** Liefert false zurück, wenn der Name bereits vergeben ist. */
+    onConfirm: (name: String, description: String) -> Boolean
+) {
+    var name by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var nameError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tasker-Tool hinzufügen") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        nameError = null
+                    },
+                    label = { Text("Name (nur Buchstaben)") },
+                    singleLine = true,
+                    isError = nameError != null,
+                    supportingText = nameError?.let { err -> { Text(err) } }
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Beschreibung") },
+                    placeholder = { Text("Wann soll die KI dieses Tool aufrufen?") }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val trimmed = name.trim()
+                if (!TaskerToolDef.isValidName(trimmed)) {
+                    nameError = "Der Name darf nur Buchstaben enthalten (a–z)."
+                    return@TextButton
+                }
+                if (!onConfirm(trimmed, description.trim())) {
+                    nameError = "Ein Tasker-Tool mit diesem Namen existiert bereits."
+                }
+            }) {
+                Text("Hinzufügen")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Abbrechen")
+            }
+        }
+    )
+}
+
+/** Karte für ein einzelnes nutzerdefiniertes Tasker-Tool. */
+@Composable
+private fun TaskerToolCard(
+    def: TaskerToolDef,
+    onDelete: () -> Unit
+) {
+    ElevatedCard(
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "<tasker:${def.name.lowercase()}>",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                )
+                if (def.description.isNotBlank()) {
+                    Text(
+                        def.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = "Tasker-Tool löschen")
             }
         }
     }
