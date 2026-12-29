@@ -26,7 +26,8 @@ object ToolPromptBuilder {
 
         if (tools.isNotEmpty() || stateInstructions.isNotEmpty()) {
             sb.append("\n\nWERKZEUGE UNTERSTÜTZT & MEHRFACH-AUFRUFE (CHAINING):\n")
-            sb.append("Du hast Zugriff auf externe Werkzeuge. Um ein Werkzeug zu benutzen, antworte NUR mit dem Tag-Aufruf im Format <tag>{\"text\":\"...\"}</tag>.\n")
+            sb.append("Du hast Zugriff auf externe Werkzeuge. Um ein Werkzeug zu benutzen, antworte NUR mit dem vollständigen Tag-Aufruf im Format <tag>...</tag> (inklusive Öffnungs- und Schließ-Tag!).\n")
+            sb.append("WICHTIG: Jedes Tool — auch parameterlose Tools wie Tasker-Tools — MUSS IMMER mit dem entsprechenden Schließ-Tag beendet werden (Beispiel: <tasker:torchon></tasker:torchon>), da sonst der Aufruf fehlschlägt und nicht ausgeführt wird!\n")
             sb.append("MEHRFACH-NUTZUNG: Du darfst Werkzeuge auch MEHRMALS NACHEINANDER in aufeinanderfolgenden Schritten aufrufen (z.B. mehrere Websuchen nacheinander für verschiedene Quellen, oder mehrere mathematische Berechnungen schrittweise).\n\n")
 
             for (spec in tools) {

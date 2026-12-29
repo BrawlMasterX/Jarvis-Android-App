@@ -378,7 +378,7 @@ class SendMessageUseCase @Inject constructor(
 
                 // Hinweis: Calls mit kaputten Args werden hier NICHT verworfen —
                 // ihr Fehler-Feedback geht der KI als ERROR-Record zurück (Self-Correction).
-                val executableCalls = ToolCallParser.parseAllToolCalls(accumulatedText, allowUnclosedParamless = true)
+                val executableCalls = ToolCallParser.parseAllToolCalls(accumulatedText)
                 Log.d(TAG, "Gefundene Tool-Calls außerhalb von Gedankengängen: ${executableCalls.map { it.tag }}")
 
                 if (executableCalls.isEmpty()) {

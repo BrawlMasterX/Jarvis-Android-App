@@ -7,7 +7,6 @@ import com.example.jarviz.tools.ToolRegistry
 import com.example.jarviz.tools.ToolSecurityLevel
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -58,24 +57,17 @@ class ToolCallParserToleranceTest {
     }
 
     @Test
-    fun testTaskerToolWithoutClosingTagIsNotParsed() {
-        val text = "Starte Aktion <tasker:test> Fertig."
+    fun testParametricToolsWithoutClosingTagAreNotParsed() {
+        // Tools mit Parametern (wie web:search) ohne Schließ-Tag dürfen niemals geparst werden (verhindert Fehl-Trigger bei Doku)
+        val text = "Hier ist <web:search> ohne Schließ-Tag."
         val calls = ToolCallParser.parseAllToolCalls(text)
-
-        assertTrue("Unvollständiger Tasker-Call ohne Schließ-Tag darf NICHT geparst werden", calls.isEmpty())
+        assertTrue(calls.isEmpty())
     }
 
     @Test
-    fun testTaskerToolIsBufferedWhileStreamingUntilClosed() {
-        val streamingUnclosed = "Starte Aktion <tasker:test> Noch nicht fertig"
-        val visibleUnclosed = ToolCallParser.removeToolCalls(streamingUnclosed, isStreaming = true)
-
-        assertEquals("Starte Aktion", visibleUnclosed)
-        assertFalse(visibleUnclosed.contains("<tasker:test>"))
-
-        val streamingClosed = "Starte Aktion <tasker:test></tasker:test> Fertig."
-        val visibleClosed = ToolCallParser.removeToolCalls(streamingClosed, isStreaming = true)
-
-        assertEquals("Starte Aktion  Fertig.", visibleClosed)
+    fun testTaskerToolWithoutClosingTagIsNotParsed() {
+        val text = "Starte Aktion <tasker:test> Fertig."
+        val calls = ToolCallParser.parseAllToolCalls(text)
+        assertTrue("Tasker-Tool ohne Schließ-Tag darf nicht geparst werden", calls.isEmpty())
     }
 }

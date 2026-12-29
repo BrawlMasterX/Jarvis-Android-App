@@ -217,7 +217,7 @@ object ToolCallParser {
         return false
     }
 
-    fun parseAllToolCalls(text: String, allowUnclosedParamless: Boolean = false): List<ParsedToolCall> {
+    fun parseAllToolCalls(text: String): List<ParsedToolCall> {
         val textWithoutThink = THINK_BLOCK_REGEX.replace(text, "")
         val result = mutableListOf<ParsedToolCall>()
         val matches = OPEN_TAG_REGEX.findAll(textWithoutThink).toList()
@@ -298,18 +298,17 @@ object ToolCallParser {
                 val remainingText = textWithoutThink.substring(openTagEndIndex)
                 val closingTagRegex = Regex("""</\s*([a-zA-Z0-9_:-]*)\s*>""")
                 val closingMatch = closingTagRegex.find(remainingText)
-                val registryTool = ToolRegistry.getTool(tag)
-                val isParamless = registryTool != null && registryTool.parameters.isEmpty()
 
                 val hasValidClosingTag = closingMatch != null && isMatchingClosingTag(tag, closingMatch.groupValues[1])
 
-                if (hasValidClosingTag || (isParamless && allowUnclosedParamless)) {
-                    val closingStartIndex = if (hasValidClosingTag) openTagEndIndex + closingMatch!!.range.first else openTagEndIndex
-                    val matchEndIndex = if (hasValidClosingTag) openTagEndIndex + closingMatch!!.range.last + 1 else openTagEndIndex
+                // Alle Tools (auch parameterlose Tools) MÜSSEN zwingend mit einem Schließ-Tag enden.
+                if (hasValidClosingTag) {
+                    val closingStartIndex = openTagEndIndex + closingMatch!!.range.first
+                    val matchEndIndex = openTagEndIndex + closingMatch.range.last + 1
 
                     if (nextOpenTagIndex == null || nextOpenTagIndex >= matchEndIndex) {
                         val fullMatch = textWithoutThink.substring(tagStartIndex, matchEndIndex)
-                        val rawContent = if (hasValidClosingTag) textWithoutThink.substring(openTagEndIndex, closingStartIndex).trim() else ""
+                        val rawContent = textWithoutThink.substring(openTagEndIndex, closingStartIndex).trim()
 
                         val jsonContent: String
                         var jsonArgs: JSONObject?
@@ -402,7 +401,7 @@ object ToolCallParser {
      */
     fun removeToolCalls(text: String, isStreaming: Boolean = false): String {
         val withoutThink = THINK_BLOCK_REGEX.replace(text, "")
-        val validCalls = parseAllToolCalls(text, allowUnclosedParamless = !isStreaming)
+        val validCalls = parseAllToolCalls(text)
 
         if (isStreaming) {
             // PUFFERN: Ab dem LETZTEN bekannten Öffnungs-Tag verbergen, sofern dieses

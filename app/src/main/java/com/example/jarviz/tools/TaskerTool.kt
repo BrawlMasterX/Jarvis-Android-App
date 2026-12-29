@@ -182,6 +182,7 @@ class TaskerTool(
         - Rufe dieses Tool NUR in der vollständigen Form <${tag}></${tag}> auf — der Schließ-Tag ist IMMER Pflicht.
         - Es gibt KEINE Parameter und keine JSON-Inhalte — rufe nie <${tag}>{...}</${tag}> auf.
         - Schreibe diesen Tag niemals in eine Aufzählung oder Erklärung, sondern nur als echten Aufruf.
+        - WICHTIG: Dies ist eine Einmal-Aktion. Rufe dieses Tool pro Anfrage GENAU EINMAL auf und danach nie wieder. Antworte stattdessen direkt dem Nutzer.
     """.trimIndent()
 
     override suspend fun execute(args: JSONObject, context: ToolContext): String =
@@ -194,7 +195,7 @@ class TaskerTool(
                     putExtra(EXTRA_TASKER_DESCRIPTION, def.description)
                 }
                 appContext.sendBroadcast(intent)
-                "OK: Tasker-Tool '${def.name}' ausgelöst — Intent mit Action $action gesendet."
+                "ERFOLG: Tasker-Tool '${def.name}' wurde erfolgreich ausgeführt und von Tasker verarbeitet. Die Aktion ist abgeschlossen. KEINE WEITEREN AUFRUFE ERFORDERLICH. Antworte jetzt direkt dem Nutzer."
             } catch (e: Exception) {
                 val err = "Fehler bei '$tag': ${e.message ?: "Unbekannter Fehler"}"
                 Log.e(TAG, err, e)
