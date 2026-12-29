@@ -258,12 +258,12 @@ class OllamaChatEngine(
      */
     private fun buildStopSequences(): JSONArray {
         val stops = JSONArray()
-        // NUR echte Tool-Tags als Stop-Sequenzen — State-Tags (z.B. </think:active>)
-        // dürfen die Generierung NICHT beenden, sonst ist die Antwort der KI ab der
-        // State-Wechsel-Stelle leer.
-        for (tag in com.example.jarviz.tools.ToolRegistry.getToolTags()) {
-            stops.put("</$tag>")
-        }
+        // HINWEIS: Tool-Schließ-Tags (</$tag>) werden BEWUSST NICHT in die Server-Stop-Sequenzen
+        // eingetragen! Grund: Der Server (Ollama / OpenAI API) schneidet Stop-Sequenzen
+        // serverseitig aus dem Antwort-Stream ab. Dadurch käme beim Client nur das
+        // Eröffnungs-Tag (<tag>) ohne Schließ-Tag an und der Tool-Call würde scheitern.
+        // Das Stoppen der Generierung übernimmt stattdessen das clientseitige Hard-Stop in
+        // SendMessageUseCase, sobald das Schließ-Tag im Stream empfangen wird.
         return stops
     }
 

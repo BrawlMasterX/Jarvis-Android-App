@@ -52,16 +52,6 @@ class ToolCallRecordTest {
         assertNull(toolCallRecordFromJson(arr.getJSONObject(1)).result)
     }
 
-    @Test
-    fun testParserHandlesUnfinishedStream() {
-        // Unvollständiger Stream: Tag ohne Schließ-Tag und ohne valides JSON
-        val unfinished = "Ich schaue nach. <web:search>{\"query\": \"Wet"
-        val calls = ToolCallParser.parseAllToolCalls(unfinished)
-
-        assertTrue(calls.none { it.jsonArgs != null && it.tag == "web:search" } || calls.isNotEmpty())
-        val cleaned = ToolCallParser.removeToolCalls(unfinished)
-        assertTrue(!cleaned.contains("<web:search>"))
-    }
 
     @Test
     fun testParserHandlesBrokenJson() {

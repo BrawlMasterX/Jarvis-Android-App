@@ -73,8 +73,18 @@ class SendMessageUseCase @Inject constructor(
      * (z. B. Tasker-Tools aus den Einstellungen) wirken sofort beim Hard-Stop.
      */
     private val toolClosingTags: List<String>
-        get() = ToolRegistry.getToolTags().flatMap { tag ->
-            listOf(tag, tag.replace(':', '_'), tag.replace(':', '-')).map { "</$it>" }
+        get() {
+            val baseTags = ToolRegistry.getToolTags().flatMap { tag ->
+                val norm = tag.lowercase()
+                val prefix = if (norm.contains(":")) norm.substringBefore(":") else null
+                listOfNotNull(
+                    "</$norm>",
+                    "</${norm.replace(':', '_')}>",
+                    "</${norm.replace(':', '-')}>",
+                    prefix?.let { "</$it>" }
+                )
+            }
+            return (baseTags + listOf("</tool_call>", "</tag>", "</>")).distinct()
         }
 
     /** Clientseitiger Hard-Stop: wirft, sobald ein vollständiger Tool-Call im Stream landet. */
@@ -368,7 +378,7 @@ class SendMessageUseCase @Inject constructor(
 
                 // Hinweis: Calls mit kaputten Args werden hier NICHT verworfen —
                 // ihr Fehler-Feedback geht der KI als ERROR-Record zurück (Self-Correction).
-                val executableCalls = ToolCallParser.parseAllToolCalls(accumulatedText)
+                val executableCalls = ToolCallParser.parseAllToolCalls(accumulatedText, allowUnclosedParamless = true)
                 Log.d(TAG, "Gefundene Tool-Calls außerhalb von Gedankengängen: ${executableCalls.map { it.tag }}")
 
                 if (executableCalls.isEmpty()) {

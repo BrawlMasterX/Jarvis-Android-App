@@ -154,7 +154,7 @@ fun SettingsScreen(
                 SettingsNavigationEntry(
                     icon = Icons.Default.Security,
                     title = "Tools",
-                    subtitle = "Sicherheitsstufen: Was die KI ohne Rückfrage nutzen darf",
+                    subtitle = "Sicherheit & Tasker-Tools verwalten",
                     onClick = onToolSettingsClick
                 )
             }
@@ -175,9 +175,11 @@ fun SettingsScreen(
 /**
  * Einheitlicher, klickbarer Navigationseintrag im Einstellungsmenü:
  * Icon + Titel/Untertitel + Chevron nach rechts.
+ * (internal, damit die Tool-Untermenü-Screens SecuritySettingsActivity und
+ * TaskerSettingsActivity denselben Kartenstil verwenden.)
  */
 @Composable
-private fun SettingsNavigationEntry(
+internal fun SettingsNavigationEntry(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,

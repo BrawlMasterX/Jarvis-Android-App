@@ -207,7 +207,17 @@ object ToolCallParser {
         return null
     }
 
-    fun parseAllToolCalls(text: String): List<ParsedToolCall> {
+    private fun isMatchingClosingTag(openTag: String, closingTagRaw: String): Boolean {
+        val openNorm = normalizeTag(openTag)
+        val closingNorm = normalizeTag(closingTagRaw)
+        if (closingNorm.isEmpty()) return true
+        if (closingNorm == openNorm) return true
+        if (closingNorm == "tool:call" || closingNorm == "tool_call" || closingNorm == "tag") return true
+        if (openNorm.contains(":") && closingNorm == openNorm.substringBefore(":")) return true
+        return false
+    }
+
+    fun parseAllToolCalls(text: String, allowUnclosedParamless: Boolean = false): List<ParsedToolCall> {
         val textWithoutThink = THINK_BLOCK_REGEX.replace(text, "")
         val result = mutableListOf<ParsedToolCall>()
         val matches = OPEN_TAG_REGEX.findAll(textWithoutThink).toList()
@@ -236,43 +246,19 @@ object ToolCallParser {
 
             val balancedJsonResult = extractBalancedJson(textWithoutThink, openTagEndIndex)
 
-            // PARAMATERLOSE TOOLS (parameters = emptyMap(), z. B. Tasker-Tools):
-            // Deren Calls werden auch OHNE JSON-Inhalt akzeptiert —
-            // <tasker:name></tasker:name> oder <tasker:name> reichen aus.
-            // Liefert die KI trotzdem JSON mit, wird der normale JSON-Pfad genutzt.
-            val registryTool = ToolRegistry.getTool(tag)
-            if (balancedJsonResult == null && registryTool != null && registryTool.parameters.isEmpty()) {
-                var paramlessEnd = openTagEndIndex
-                val closingRegex = Regex("""^\s*</[a-zA-Z0-9_:-]+>""")
-                val closingMatch = closingRegex.find(textWithoutThink.substring(paramlessEnd))
-                if (closingMatch != null) {
-                    paramlessEnd += closingMatch.range.last + 1
-                }
-                result.add(
-                    ParsedToolCall(
-                        tag = tag,
-                        jsonContent = "{}",
-                        jsonArgs = JSONObject(),
-                        fullMatchedText = textWithoutThink.substring(tagStartIndex, paramlessEnd),
-                        startIndex = tagStartIndex,
-                        endIndex = paramlessEnd,
-                    )
-                )
-                i++
-                continue
-            }
+            var parsedCall: ParsedToolCall? = null
 
+            // PFAD 1: Balanciertes JSON {...} zwischen Öffnungs- und Schließ-Tag
             if (balancedJsonResult != null) {
                 val jsonContent = balancedJsonResult.first
-                var currentEnd = balancedJsonResult.second
+                val currentEnd = balancedJsonResult.second
 
                 val remainingText = textWithoutThink.substring(currentEnd)
-                val closingTagRegex = Regex("""^\s*</[a-zA-Z0-9_:-]+>""")
+                val closingTagRegex = Regex("""^\s*</\s*([a-zA-Z0-9_:-]*)\s*>""")
                 val closingMatch = closingTagRegex.find(remainingText)
 
-                if (closingMatch != null) {
-                    currentEnd += closingMatch.range.last + 1
-                    val matchEndIndex = currentEnd
+                if (closingMatch != null && isMatchingClosingTag(tag, closingMatch.groupValues[1])) {
+                    val matchEndIndex = currentEnd + closingMatch.range.last + 1
 
                     if (nextOpenTagIndex == null || nextOpenTagIndex >= matchEndIndex) {
                         val fullMatch = textWithoutThink.substring(tagStartIndex, matchEndIndex)
@@ -295,18 +281,72 @@ object ToolCallParser {
                         }
                         jsonArgs = ToolArgs.canonicalize(jsonArgs)
 
-                        result.add(
-                            ParsedToolCall(
-                                tag = tag,
-                                jsonContent = jsonContent,
-                                jsonArgs = jsonArgs,
-                                fullMatchedText = fullMatch,
-                                startIndex = tagStartIndex,
-                                endIndex = matchEndIndex,
-                            )
+                        parsedCall = ParsedToolCall(
+                            tag = tag,
+                            jsonContent = jsonContent,
+                            jsonArgs = jsonArgs,
+                            fullMatchedText = fullMatch,
+                            startIndex = tagStartIndex,
+                            endIndex = matchEndIndex,
                         )
                     }
                 }
+            }
+
+            // PFAD 2: Parameterlose Tools (z. B. Tasker-Tools) oder Rohtext-Argumente (z. B. URLs/Suche ohne JSON)
+            if (parsedCall == null) {
+                val remainingText = textWithoutThink.substring(openTagEndIndex)
+                val closingTagRegex = Regex("""</\s*([a-zA-Z0-9_:-]*)\s*>""")
+                val closingMatch = closingTagRegex.find(remainingText)
+                val registryTool = ToolRegistry.getTool(tag)
+                val isParamless = registryTool != null && registryTool.parameters.isEmpty()
+
+                val hasValidClosingTag = closingMatch != null && isMatchingClosingTag(tag, closingMatch.groupValues[1])
+
+                if (hasValidClosingTag || (isParamless && allowUnclosedParamless)) {
+                    val closingStartIndex = if (hasValidClosingTag) openTagEndIndex + closingMatch!!.range.first else openTagEndIndex
+                    val matchEndIndex = if (hasValidClosingTag) openTagEndIndex + closingMatch!!.range.last + 1 else openTagEndIndex
+
+                    if (nextOpenTagIndex == null || nextOpenTagIndex >= matchEndIndex) {
+                        val fullMatch = textWithoutThink.substring(tagStartIndex, matchEndIndex)
+                        val rawContent = if (hasValidClosingTag) textWithoutThink.substring(openTagEndIndex, closingStartIndex).trim() else ""
+
+                        val jsonContent: String
+                        var jsonArgs: JSONObject?
+
+                        if (rawContent.isBlank()) {
+                            jsonContent = "{}"
+                            jsonArgs = JSONObject()
+                        } else {
+                            val cleanedContent = rawContent.replace(Regex("""</[a-zA-Z0-9_:-]+>"""), "").trim()
+                            var parsedJson: JSONObject? = if (cleanedContent.startsWith("{")) {
+                                try { JSONObject(cleanedContent) } catch (_: Exception) { null }
+                            } else null
+
+                            if (parsedJson == null) {
+                                parsedJson = argsFromKeyValues(cleanedContent)
+                            }
+                            if (parsedJson == null && cleanedContent.isNotBlank()) {
+                                parsedJson = JSONObject().put(ToolArgs.CANONICAL_KEY, cleanedContent)
+                            }
+                            jsonContent = if (cleanedContent.startsWith("{")) cleanedContent else rawContent
+                            jsonArgs = ToolArgs.canonicalize(parsedJson)
+                        }
+
+                        parsedCall = ParsedToolCall(
+                            tag = tag,
+                            jsonContent = jsonContent,
+                            jsonArgs = jsonArgs,
+                            fullMatchedText = fullMatch,
+                            startIndex = tagStartIndex,
+                            endIndex = matchEndIndex,
+                        )
+                    }
+                }
+            }
+
+            if (parsedCall != null) {
+                result.add(parsedCall)
             }
             i++
         }
@@ -348,33 +388,45 @@ object ToolCallParser {
 
     /**
      * Entfernt valide Tool-Tags aus dem Text zur sauberen Anzeige.
-     * Während des Streamings (isStreaming = true) wird ab einem erkannten Tool-/State-Tag
-     * alles bis zum Textende verborgen (Buffering): Erst wenn der Schließ-Tag eintrifft,
-     * ist der Call vollständig und wird entfernt; endet die Generierung ohne Schließ-Tag,
-     * wird der Text per isStreaming = false als normaler Fließtext ausgegeben —
-     * alles auf einmal, keine Nachbearbeitung.
+     *
+     * STREAMING-VERHALTEN (isStreaming = true) — Puffer-/Flush-Logik:
+     *  - Solange ein öffnen des Tool-Tags erkannt wurde, dessen Schließ-Tag noch
+     *    nicht im Text angekommen ist, wird ab diesem Tag alles verborgen (gepuffert).
+     *  - FLUSH BEI ERNEUTEM ÖFFNUNGS-TAG: Tool-Calls können nicht verschachtelt
+     *    sein. Erscheint ein zweites Öffnungs-Tag, bevor das erste geschlossen wurde,
+     *    ist das erste kein gültiger Call → alles VOR dem zweiten Öffnungs-Tag wird
+     *    sofort als normaler Text durchgelassen; der Puffer beginnt ab dem zweiten
+     *    Öffnungs-Tag.
+     *  - Ende der Generierung (isStreaming = false): ein verbliebener, ungeschlossener
+     *    Öffnungs-Tag wird wie normaler Fließtext ausgegeben — kein Tool-Call.
      */
     fun removeToolCalls(text: String, isStreaming: Boolean = false): String {
         val withoutThink = THINK_BLOCK_REGEX.replace(text, "")
-        val validCalls = parseAllToolCalls(text)
+        val validCalls = parseAllToolCalls(text, allowUnclosedParamless = !isStreaming)
+
+        if (isStreaming) {
+            // PUFFERN: Ab dem LETZTEN bekannten Öffnungs-Tag verbergen, sofern dieses
+            // Öffnungs-Tag nicht bereits Teil eines aufgelösten Calls ist.
+            val lastOpenPos = findLastKnownToolTagStart(withoutThink)
+            val holdsUnclosedTag = lastOpenPos != null &&
+                validCalls.none { it.startIndex <= lastOpenPos && lastOpenPos < it.endIndex }
+            if (holdsUnclosedTag) {
+                var prefix = withoutThink.substring(0, lastOpenPos)
+                // Vollständig aufgelöste Calls VOR dem Puffer-Start entfernen.
+                for (call in validCalls) {
+                    if (call.endIndex <= lastOpenPos) {
+                        prefix = prefix.replace(call.fullMatchedText, "")
+                    }
+                }
+                return STATE_TAG_REGEX.replace(prefix, "").trim()
+            }
+        }
+
         var cleaned = withoutThink
         for (call in validCalls) {
             cleaned = cleaned.replace(call.fullMatchedText, "")
         }
-        val withoutStateTags = STATE_TAG_REGEX.replace(cleaned, "")
-
-        if (isStreaming) {
-            // BUFFERING: Ab einem erkannten Tool-/State-Tag wird alles verborgen, bis der
-            // Call aufgelöst ist (Schließ-Tag trifft ein => Call ist vollständig und wurde
-            // von parseAllToolCalls entfernt). So landet NIEMALS Rohtext eines laufenden
-            // Tool-Calls in der sichtbaren Blase.
-            val pendingTagStart = findPendingToolTagStart(withoutStateTags)
-            if (pendingTagStart != null) {
-                return withoutStateTags.substring(0, pendingTagStart).trim()
-            }
-        }
-
-        return withoutStateTags.trim()
+        return STATE_TAG_REGEX.replace(cleaned, "").trim()
     }
 
     /** Alle bekannten Tag-Namen-Varianten (inkl. Namens-Umschreibungen), kleingeschrieben. */
@@ -390,32 +442,40 @@ object ToolCallParser {
             .toList()
 
     /**
-     * Startposition eines erkannten Tool-/State-Tags, der noch NICHT aufgelöst ist
-     * (sein Schließ-Tag ist noch nicht im Text) — oder null, wenn alles aufgelöst ist.
+     * Startposition des LETZTEN bekannten Tool-Öffnungs-Tags im Text — oder null,
+     * wenn kein bekanntes Öffnungs-Muster vorkommt.
      *
-     * Prüft dynamisch gegen die AKTUELLE Registry und erkennt sowohl Teil-Tags am
-     * Textende (<rand, <random:i) als auch vollständige Öffnungs-Tags (<random:int>),
-     * deren Inhalt/Schließ-Tag noch nicht gestreamt wurde.
+     * "Letzte"-Semantik (Flush-Logik): Tool-Calls können nicht verschachtelt sein —
+     * ein Öffnungs-Tag, auf das ein weiteres Öffnungs-Tag folgt, ist kein gültiger
+     * Call und soll als normaler Text durchgelassen werden. Nur das LETZTE
+     * Öffnungs-Tag kann gerade noch einen laufenden (ungeöffneten) Call halten.
+     *
+     * Prüft dynamisch gegen die AKTUELLE Registry und erkennt sowohl Teil-Präfixe
+     * (<web:se) als auch vollständige Öffnungs-Tags (<web:search>).
      */
-    private fun findPendingToolTagStart(text: String): Int? {
+    private fun findLastKnownToolTagStart(text: String): Int? {
         val variants = pendingTagVariants()
+        var lastIdx = -1
         var idx = text.indexOf('<')
         while (idx != -1) {
-            // Tag-Namen-Ende: '>', Zeilenende oder Whitespace
+            // Ignoriere Schließ-Tags </...
+            if (idx + 1 < text.length && text[idx + 1] == '/') {
+                idx = text.indexOf('<', idx + 1)
+                continue
+            }
             var end = idx + 1
             while (end < text.length) {
                 val c = text[end]
                 if (c == '>' || c.isWhitespace()) break
                 end++
             }
-            var name = text.substring(idx + 1, end).lowercase()
-            if (name.startsWith("/")) name = name.substring(1)
+            val name = text.substring(idx + 1, end).lowercase()
             if (name.isNotEmpty() && variants.any { it.startsWith(name) }) {
-                return idx
+                lastIdx = idx
             }
             idx = text.indexOf('<', idx + 1)
         }
-        return null
+        return if (lastIdx >= 0) lastIdx else null
     }
 
     /** State-Tags aller ThinkModeState-Spezifikationen inkl. Namens-Varianten. */

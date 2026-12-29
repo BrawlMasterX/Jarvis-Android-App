@@ -83,6 +83,18 @@
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize"/>
 
+        <activity
+            android:name=".SecuritySettingsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"/>
+
+        <activity
+            android:name=".TaskerSettingsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"/>
+
         <!-- Stellt Chat-Anhang-Dateien (filesDir/attachments/) externen Viewern per ACTION_VIEW bereit
              (siehe FileUtil.openFileExternally). -->
         <provider

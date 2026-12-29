@@ -18,7 +18,15 @@ import org.json.JSONObject
  */
 data class TaskerToolDef(
     val name: String,
-    val description: String
+    val description: String = "",
+    /**
+     * Optionale, eigene Intent-Action. Ist sie leer, wird die Standard-Action
+     * com.example.jarviz.action.TASKER_<NAME> verwendet — so können Toolcall
+     * (Name) und Intent unabhängig voneinander festgelegt werden.
+     */
+    val intent: String = "",
+    /** Sicherheitsstufe dieses Tools (0/1/2) — Standard: Stufe 0 (ungefährlich). */
+    val securityLevel: ToolSecurityLevel = ToolSecurityLevel.HARMLESS
 ) {
     companion object {
         /** Name muss aus reinen Buchstaben bestehen (a-z, A-Z) — wie vom Nutzer gefordert. */
@@ -47,7 +55,12 @@ object TaskerStore {
                 val obj = arr.optJSONObject(i) ?: return@mapNotNull null
                 val name = obj.optString("name", "")
                 if (TaskerToolDef.isValidName(name)) {
-                    TaskerToolDef(name, obj.optString("description", ""))
+                    TaskerToolDef(
+                        name = name,
+                        description = obj.optString("description", ""),
+                        intent = obj.optString("intent", ""),
+                        securityLevel = ToolSecurityLevel.fromLevel(obj.optInt("securityLevel", 0))
+                    )
                 } else null
             }
         } catch (_: Throwable) {
@@ -58,7 +71,13 @@ object TaskerStore {
     private fun save(context: Context, defs: List<TaskerToolDef>) {
         val arr = JSONArray()
         defs.forEach { def ->
-            arr.put(JSONObject().put("name", def.name).put("description", def.description))
+            arr.put(
+                JSONObject()
+                    .put("name", def.name)
+                    .put("description", def.description)
+                    .put("intent", def.intent)
+                    .put("securityLevel", def.securityLevel.level)
+            )
         }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -83,6 +102,28 @@ object TaskerStore {
         save(context, defs)
         registerTool(context, def)
         Log.d(TAG, "Tasker-Tool hinzugefügt: <tasker:${def.name.lowercase()}>")
+        return true
+    }
+
+    /**
+     * Vorhandenes Tasker-Tool bearbeiten (persistieren + neu registrieren).
+     * Der Name darf dabei geändert werden; der Eintrag wird über den
+     * ursprünglichen Namen (ignoriert Groß-/Kleinschreibung) gefunden.
+     * @return false, wenn der ursprüngliche Name nicht mehr existiert oder der
+     *         neue Name bereits von einem Anderen belegt ist.
+     */
+    fun update(context: Context, originalName: String, def: TaskerToolDef): Boolean {
+        if (!TaskerToolDef.isValidName(def.name)) return false
+        val defs = load(context).toMutableList()
+        val idx = defs.indexOfFirst { it.name.equals(originalName, ignoreCase = true) }
+        if (idx == -1) return false
+        // Bei Namensänderung: Neoname darf nicht schon von einem Anderen belegt sein.
+        val nameTaken = defs.withIndex().any { (i, d) -> i != idx && d.name.equals(def.name, ignoreCase = true) }
+        if (!def.name.equals(originalName, ignoreCase = true) && nameTaken) return false
+        defs[idx] = def
+        save(context, defs)
+        registerTool(context, def)
+        Log.d(TAG, "Tasker-Tool bearbeitet: <tasker:${def.name.lowercase()}>")
         return true
     }
 
@@ -122,8 +163,8 @@ class TaskerTool(
     /** Tag immer kleingeschrieben, damit <tasker:MeinTool> und <tasker:meintool> derselbe Tag sind. */
     override val tag: String = "tasker:${def.name.lowercase()}"
 
-    /** Stufe 0 (HARMLESS): Der Nutzer hat dieses Tool selbst in den Einstellungen definiert. */
-    override val securityLevel: ToolSecurityLevel = ToolSecurityLevel.HARMLESS
+    /** Sicherheitsstufe aus der Tool-Definition (Standard: Stufe 0, ungefährlich). */
+    override val securityLevel: ToolSecurityLevel = def.securityLevel
 
     override val description: String =
         def.description.ifBlank { "Vom Nutzer definiertes Tasker-Tool" }
@@ -131,12 +172,23 @@ class TaskerTool(
     /** Bewusst paramaterlos — Tasker-Tools können keine Parameter annehmen. */
     override val parameters: Map<String, Any> = emptyMap()
 
-    override val promptRules: String = ""
+    /**
+     * Tool-eigene Prompt-Regeln: erzwingen den vollständigen Tag-Aufruf mit
+     * Schließ-Tag (der Schließ-Tag löst den Hard-Stop aus → sofortige Ausführung)
+     * und verhindert erfundene Parameter bzw. Tags in Aufzählungen.
+     */
+    override val promptRules: String = """
+        TASKER-TRIGGER (<$tag>):
+        - Rufe dieses Tool NUR in der vollständigen Form <${tag}></${tag}> auf — der Schließ-Tag ist IMMER Pflicht.
+        - Es gibt KEINE Parameter und keine JSON-Inhalte — rufe nie <${tag}>{...}</${tag}> auf.
+        - Schreibe diesen Tag niemals in eine Aufzählung oder Erklärung, sondern nur als echten Aufruf.
+    """.trimIndent()
 
     override suspend fun execute(args: JSONObject, context: ToolContext): String =
         withContext(Dispatchers.IO) {
             try {
-                val action = ACTION_PREFIX + def.name.uppercase()
+                // Eigene Intent-Action des Nutzers hat Vorrang; sonst Standard-Action.
+                val action = def.intent.ifBlank { ACTION_PREFIX + def.name.uppercase() }
                 val intent = Intent(action).apply {
                     putExtra(EXTRA_TASKER_NAME, def.name)
                     putExtra(EXTRA_TASKER_DESCRIPTION, def.description)

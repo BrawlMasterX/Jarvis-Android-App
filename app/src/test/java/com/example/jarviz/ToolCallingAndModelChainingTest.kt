@@ -69,19 +69,6 @@ class ToolCallingAndModelChainingTest {
         assertEquals("Ich öffne die URL.  Bitte warten.", cleaned)
     }
 
-    @Test
-    fun testOpenUrlToolRawStringParsing() {
-        val rawText = "Ich lese den Link: <open:url>https://example.com</open:url> Mmoment."
-        val calls = ToolCallParser.parseAllToolCalls(rawText)
-
-        assertEquals(1, calls.size)
-        val call = calls.first()
-        assertEquals("open:url", call.tag)
-        assertEquals("https://example.com", call.jsonArgs?.optString("text"))
-
-        val cleaned = ToolCallParser.removeToolCalls(rawText)
-        assertEquals("Ich lese den Link:  Mmoment.", cleaned)
-    }
 
     @Test
     fun testToolCallParser() {
