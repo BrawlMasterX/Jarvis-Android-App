@@ -25,6 +25,9 @@ object AppSettings {
     private const val KEY_TTS_VOICE_NAME = "tts_voice_name"
     private const val KEY_TTS_SPEED = "tts_speed"
     private const val KEY_TOOL_APPROVAL_PREFIX = "tool_approval_"
+    private const val KEY_LIVE_STT_LANGUAGE = "live_stt_language"
+    private const val KEY_LIVE_STT_LANGUAGE_TAG = "live_stt_language_tag"
+    private const val KEY_LIVE_PREFER_OFFLINE = "live_prefer_offline"
 
     fun getTitleAutoMode(context: Context): TitleAutoMode {
         val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -91,6 +94,48 @@ object AppSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putFloat(KEY_TTS_SPEED, speed)
+            .apply()
+    }
+
+    /**
+     * Sprache für die Live-Spracherkennung (Google SpeechRecognizer, Redemodus).
+     * Gespeichert wird der direkte BCP-47-Tag (z.B. "de-DE"); leer = Systemstandard.
+     * Eine ältere Enum-basierte Einstellung wird beim ersten Lesen migriert.
+     */
+    fun getLiveSttLanguageTag(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.getString(KEY_LIVE_STT_LANGUAGE_TAG, null)?.let { return it }
+        // Migration: alten Enum-Namen (z.B. "GERMAN") in den Tag übersetzen.
+        val legacyTag = when (prefs.getString(KEY_LIVE_STT_LANGUAGE, null)) {
+            "GERMAN" -> "de-DE"
+            "ENGLISH_US" -> "en-US"
+            "ENGLISH_GB" -> "en-GB"
+            "FRENCH" -> "fr-FR"
+            "SPANISH" -> "es-ES"
+            "ITALIAN" -> "it-IT"
+            "TURKISH" -> "tr-TR"
+            else -> ""
+        }
+        return legacyTag
+    }
+
+    fun setLiveSttLanguageTag(context: Context, tag: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LIVE_STT_LANGUAGE_TAG, tag)
+            .apply()
+    }
+
+    /** Bevorzugt die On-Device-/Offline-Erkennung von Google bei der Live-Spracherkennung. */
+    fun getLivePreferOffline(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LIVE_PREFER_OFFLINE, true)
+    }
+
+    fun setLivePreferOffline(context: Context, preferOffline: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LIVE_PREFER_OFFLINE, preferOffline)
             .apply()
     }
 

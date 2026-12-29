@@ -307,6 +307,16 @@ fun MainScreen(
             chatViewModel.sendMessage(text, onSessionUpdated = { sessionViewModel.refreshSessionList() }, attachments = attachments)
         },
         pendingAttachments = pendingAttachments,
+        onLiveVoiceRequest = {
+            // Live-Redemodus: Vollbild-Sprachdialog mit der KI (Google-Spracherkennung + TTS).
+            // Die aktuell offene Session wird per Stimme FORTGESETZT (falls vorhanden).
+            val activeSessionId = chatViewModel.uiState.value.activeSession?.id
+            context.startActivity(Intent(context, VoiceModeActivity::class.java).apply {
+                if (activeSessionId != null) {
+                    putExtra(VoiceModeActivity.EXTRA_CONTINUE_SESSION_ID, activeSessionId)
+                }
+            })
+        },
         onAttachmentSourceRequest = onAttachmentSourceRequest,
         onRemoveAttachment = { attachment -> chatViewModel.removePendingAttachment(attachment) },
         onStopGeneration = {
@@ -420,6 +430,8 @@ fun MainContent(
     getFolders: () -> List<String>,
     onGenerateAiTitleForSession: ((ChatSession, (Boolean) -> Unit, (Result<String>) -> Unit) -> Unit)? = null,
     onGenerateTitleForActiveSession: (() -> Unit)? = null,
+    /** Startet den Live-Redemodus (VoiceModeActivity); Button erscheint nur bei leerem Eingabefeld. */
+    onLiveVoiceRequest: (() -> Unit)? = null,
     drawerState: DrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -734,7 +746,8 @@ fun MainContent(
                     supportsVision = currentModel.supportsVision,
                     supportsFileUploads = currentModel.supportsFileUploads,
                     onAttachmentSourceRequest = onAttachmentSourceRequest,
-                    onRemoveAttachment = onRemoveAttachment
+                    onRemoveAttachment = onRemoveAttachment,
+                    onLiveVoiceRequest = onLiveVoiceRequest
                 )
             }
         }

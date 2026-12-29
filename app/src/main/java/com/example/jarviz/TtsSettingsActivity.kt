@@ -78,11 +78,14 @@ fun TtsSettingsScreen(
         }
     }
 
-    val filteredVoices = remember(voices, searchQuery) {
+    // Nur lokal verfügbare (= heruntergeladene) Stimmen listen — analog zur
+    // Live-Spracherkennung: Cloud-/Online-Stimmen werden bewusst nicht angezeigt.
+    val downloadedVoices = remember(voices) { voices.filter { !it.isNetworkConnectionRequired } }
+    val filteredVoices = remember(downloadedVoices, searchQuery) {
         if (searchQuery.isBlank()) {
-            voices
+            downloadedVoices
         } else {
-            voices.filter { voice ->
+            downloadedVoices.filter { voice ->
                 voice.name.contains(searchQuery, ignoreCase = true) ||
                 voice.locale.toLanguageTag().contains(searchQuery, ignoreCase = true) ||
                 voice.locale.displayLanguage.contains(searchQuery, ignoreCase = true)
@@ -265,7 +268,7 @@ fun TtsSettingsScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Keine Stimmen gefunden",
+                            text = "Keine heruntergeladenen Stimmen gefunden — laden Sie über den Button unten Sprachdaten herunter.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -306,7 +309,7 @@ fun TtsSettingsScreen(
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            text = "Sprache: ${voice.locale.displayName} (${voice.locale.toLanguageTag()}) • ${if (voice.isNetworkConnectionRequired) "Online" else "Lokal"}",
+                                            text = "Sprache: ${voice.locale.displayName} (${voice.locale.toLanguageTag()}) • lokal verfügbar",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

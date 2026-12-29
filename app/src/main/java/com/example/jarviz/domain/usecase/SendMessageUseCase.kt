@@ -97,7 +97,8 @@ class SendMessageUseCase @Inject constructor(
         onSessionUpdated: () -> Unit,
         onUiStateUpdate: (ChatUiState) -> Unit,
         initialUiState: ChatUiState,
-        attachments: List<Attachment> = emptyList()
+        attachments: List<Attachment> = emptyList(),
+        suppressCompletionNotification: Boolean = false
     ) {
         if (text.isBlank() && attachments.isEmpty()) return
 
@@ -463,7 +464,10 @@ class SendMessageUseCase @Inject constructor(
                 isLoading = false
             ))
 
-            val shouldNotify = !AppState.isAppInForeground || AppState.currentActiveSessionId != currentSession.id
+            // Im Live-Redemodus wird bewusst KEINE Benachrichtigung geschickt,
+            // auch wenn die App nicht im "Chat" ist (VoiceModeActivity liegt davor).
+            val shouldNotify = !suppressCompletionNotification &&
+                (!AppState.isAppInForeground || AppState.currentActiveSessionId != currentSession.id)
             if (shouldNotify) {
                 NotificationHelper.showChatFinishedNotification(context, currentSession)
             }

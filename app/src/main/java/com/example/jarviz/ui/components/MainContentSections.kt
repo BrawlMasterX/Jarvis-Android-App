@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
@@ -674,7 +675,12 @@ fun MessageInputBar(
     supportsVision: Boolean = false,
     supportsFileUploads: Boolean = false,
     onAttachmentSourceRequest: ((AttachmentSource) -> Unit)? = null,
-    onRemoveAttachment: ((Attachment) -> Unit)? = null
+    onRemoveAttachment: ((Attachment) -> Unit)? = null,
+    /**
+     * Startet den Live-Redemodus (VoiceModeActivity). Der Button erscheint in der
+     * [MessageInputBar] NUR, wenn das Eingabefeld leer ist (ChatGPT/Gemini-Stil).
+     */
+    onLiveVoiceRequest: (() -> Unit)? = null
 ) {
     var showAttachSheet by remember { mutableStateOf(false) }
     // Der "+"-Button ist immer verfügbar: Textdateien werden für JEDES Modell
@@ -749,37 +755,54 @@ fun MessageInputBar(
                         shape = RoundedCornerShape(24.dp)
                     )
 
-                    IconButton(
-                        onClick = {
-                            if (isLoading) {
-                                onStopGeneration()
-                            } else if (canSend) {
-                                onSendMessage(textInput, attachments)
-                                onTextInputChange("")
-                            }
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isLoading) MaterialTheme.colorScheme.error
-                                else if (canSend) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                            )
-                    ) {
-                        if (isLoading) {
-                            Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .background(MaterialTheme.colorScheme.onError, RoundedCornerShape(3.dp))
-                            )
-                        } else {
+                    if (!isLoading && !canSend && onLiveVoiceRequest != null) {
+                        // Live-Redemodus-Button: sichtbar nur bei leerem Eingabefeld.
+                        IconButton(
+                            onClick = { onLiveVoiceRequest() },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        ) {
                             Icon(
-                                Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Senden",
-                                tint = if (canSend) MaterialTheme.colorScheme.onPrimary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                Icons.Default.Mic,
+                                contentDescription = "Live-Redemodus starten",
+                                tint = MaterialTheme.colorScheme.onPrimary
                             )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = {
+                                if (isLoading) {
+                                    onStopGeneration()
+                                } else if (canSend) {
+                                    onSendMessage(textInput, attachments)
+                                    onTextInputChange("")
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isLoading) MaterialTheme.colorScheme.error
+                                    else if (canSend) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                                )
+                        ) {
+                            if (isLoading) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .background(MaterialTheme.colorScheme.onError, RoundedCornerShape(3.dp))
+                                )
+                            } else {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Senden",
+                                    tint = if (canSend) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
