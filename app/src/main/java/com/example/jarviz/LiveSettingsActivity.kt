@@ -94,6 +94,7 @@ fun LiveSettingsScreen(onBack: () -> Unit = {}) {
     val context = LocalContext.current
     var selectedTag by remember { mutableStateOf(AppSettings.getLiveSttLanguageTag(context)) }
     var preferOffline by remember { mutableStateOf(AppSettings.getLivePreferOffline(context)) }
+    var bargeInEnabled by remember { mutableStateOf(AppSettings.getBargeInEnabled(context)) }
     var searchQuery by remember { mutableStateOf("") }
     // Ab API 33: welche Sprachen das System OFFLINE erkennen kann (heruntergeladene Sprachpakete).
     var offlineTags by remember { mutableStateOf(setOf<String>()) }
@@ -277,6 +278,48 @@ fun LiveSettingsScreen(onBack: () -> Unit = {}) {
                             onCheckedChange = {
                                 preferOffline = it
                                 AppSettings.setLivePreferOffline(context, it)
+                            }
+                        )
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "Unterbrechen (Barge-In)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
+                )
+            }
+
+            item {
+                ElevatedCard(shape = RoundedCornerShape(24.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Durch Sprechen unterbrechen",
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                            )
+                            Text(
+                                "Jedes gesprochene Wort stoppt die KI-Antwort sofort — die unterbrochene " +
+                                    "Antwort wird im Verlauf markiert. Aus: Das Mikrofon pausiert, " +
+                                    "während Jarviz spricht.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = bargeInEnabled,
+                            onCheckedChange = {
+                                bargeInEnabled = it
+                                AppSettings.setBargeInEnabled(context, it)
                             }
                         )
                     }

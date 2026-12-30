@@ -2,6 +2,7 @@ package com.example.jarviz.audio
 
 import android.content.Context
 import android.content.Intent
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -99,6 +100,9 @@ class LiveSttManager(private val context: Context) {
     /** Wird für JEDEN abgeschlossenen (final erkannten) Satz aufgerufen. */
     var onFinalResult: ((String) -> Unit)? = null
 
+    /** Wird ausgelöst, sobald das Mikrofon den Beginn von Sprache erkennt (Instant Barge-In). */
+    var onSpeechBegan: (() -> Unit)? = null
+
     private var recognizer: SpeechRecognizer? = null
     private val restartHandler = Handler(Looper.getMainLooper())
 
@@ -145,6 +149,7 @@ class LiveSttManager(private val context: Context) {
     fun destroy() {
         stop()
         onFinalResult = null
+        onSpeechBegan = null
         try {
             recognizer?.destroy()
         } catch (_: Exception) {
@@ -176,14 +181,25 @@ class LiveSttManager(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, AppSettings.getLivePreferOffline(context))
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            // Hardware Echo Cancellation (AEC) & Noise Suppression aktivieren für nahtloses Barge-In
+            putExtra("android.speech.extra.AUDIO_SOURCE", MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
         }
         try {
             r.startListening(intent)
             _isListening.value = true
         } catch (e: Exception) {
-            Log.w(TAG, "startListening fehlgeschlagen", e)
-            _error.value = "Spracherkennung konnte nicht gestartet werden: ${e.message}"
-            scheduleRestart()
+            Log.w(TAG, "startListening mit VOICE_COMMUNICATION fehlgeschlagen, versuche Standard", e)
+            try {
+                intent.removeExtra("android.speech.extra.AUDIO_SOURCE")
+                r.startListening(intent)
+                _isListening.value = true
+            } catch (e2: Exception) {
+                Log.w(TAG, "startListening fehlgeschlagen", e2)
+                _error.value = "Spracherkennung konnte nicht gestartet werden: ${e2.message}"
+                scheduleRestart()
+            }
         }
     }
 
@@ -205,7 +221,9 @@ class LiveSttManager(private val context: Context) {
                     _error.value = null
                 }
 
-                override fun onBeginningOfSpeech() {}
+                override fun onBeginningOfSpeech() {
+                    onSpeechBegan?.invoke()
+                }
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
 

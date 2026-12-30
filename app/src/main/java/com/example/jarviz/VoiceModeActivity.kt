@@ -18,6 +18,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -172,7 +174,7 @@ private fun LiveVoiceScreen(
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Kopfzeile: Schließen + Modus-Hinweis
+            // Kopfzeile: Schließen + Live-Chat-Titel + Barge-In-Schalter
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -186,18 +188,58 @@ private fun LiveVoiceScreen(
                 ) {
                     Icon(Icons.Default.Close, contentDescription = "Redemodus beenden")
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                ) {
                     Text(
-                        "Live-Redemodus",
+                        text = uiState.sessionTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     uiState.modelName?.let {
                         Text(
-                            it,
+                            text = it,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Toggle-Button für Barge-In (Unterbrechen) direkt im Live-UI
+                Surface(
+                    onClick = { viewModel.toggleBargeIn() },
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (uiState.bargeInEnabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.bargeInEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (uiState.bargeInEnabled) Icons.Default.Mic else Icons.Default.MicOff,
+                            contentDescription = "Barge-In Schalter",
+                            modifier = Modifier.size(16.dp),
+                            tint = if (uiState.bargeInEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (uiState.bargeInEnabled) "Unterbrechen AN" else "AUS",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (uiState.bargeInEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -206,7 +248,7 @@ private fun LiveVoiceScreen(
             Spacer(modifier = Modifier.weight(1f))
 
             // Der Orb: pulsiert anders je nach Phase
-            LiveOrb(phase = uiState.phase)
+            LiveOrb(phase = uiState.phase, onCoreTap = { viewModel.onOrbTapped() })
 
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -225,13 +267,13 @@ private fun LiveVoiceScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            LiveHint(uiState.phase)
+            LiveHint(uiState.phase, uiState.bargeInEnabled)
         }
     }
 }
 
 @Composable
-private fun LiveOrb(phase: LiveVoicePhase) {
+private fun LiveOrb(phase: LiveVoicePhase, onCoreTap: () -> Unit) {
     val infiniteTransition = rememberInfiniteTransition(label = "orb")
 
     // Puls-Geschwindigkeit hängt von der Phase ab: schnell beim Zuhören,
@@ -285,13 +327,14 @@ private fun LiveOrb(phase: LiveVoicePhase) {
         Box(
             modifier = Modifier
                 .size((110.dp * coreScale).let { androidx.compose.ui.unit.Dp(it.value) })
+                .clickable(onClick = onCoreTap)
                 .background(pulseColor.copy(alpha = 0.35f), CircleShape)
                 .border(1.dp, pulseColor.copy(alpha = 0.7f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = if (phase == LiveVoicePhase.ERROR) Icons.Default.MicOff else Icons.Default.Mic,
-                contentDescription = null,
+                contentDescription = "Jarviz unterbrechen / Barge-In umschalten",
                 tint = pulseColor,
                 modifier = Modifier.size(44.dp)
             )
@@ -416,10 +459,13 @@ private fun ToolCallChip(record: ToolCallRecord) {
 }
 
 @Composable
-private fun LiveHint(phase: LiveVoicePhase) {
+private fun LiveHint(phase: LiveVoicePhase, bargeIn: Boolean) {
     val hint = when (phase) {
-        LiveVoicePhase.LISTENING -> "Sprich los — Jarviz antwortet satzweise mit der Stimme."
-        LiveVoicePhase.THINKING, LiveVoicePhase.SPEAKING -> "Mikrofon pausiert, damit Jarviz dich verstehen kann."
+        LiveVoicePhase.LISTENING ->
+            if (bargeIn) "Sprich los — jedes gesprochene Wort unterbricht Jarviz." else "Sprich los — Jarviz antwortet satzweise mit der Stimme."
+        LiveVoicePhase.THINKING, LiveVoicePhase.SPEAKING ->
+            if (bargeIn) "Du kannst jederzeit unterbrechen — dein Wort stoppt Jarviz sofort."
+            else "Mikrofon pausiert, damit Jarviz dich verstehen kann."
         else -> ""
     }
     if (hint.isNotEmpty()) {

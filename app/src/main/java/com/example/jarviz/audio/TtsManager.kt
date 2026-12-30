@@ -3,6 +3,7 @@ package com.example.jarviz.audio
 import android.content.Context
 import android.media.AudioAttributes
 import android.os.Build
+import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -30,11 +31,12 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
     private var pendingText: String? = null
     private var pendingMessageId: String? = null
     /** Warteschlange für satzweises Vorlesen (Live-Redemodus), bis TTS initialisiert ist. */
-    private val pendingSentenceQueue = ArrayDeque<String>()
+    private val pendingSentenceQueue = ArrayDeque<Pair<String, Float>>()
     /**
-     * optionales Callback, das pro abgeschlossener/fehlgeschlagener Äußerung feuert
-     * (wird vom Live-Redemodus genutzt, um die Mikrophon-Stummschaltung zu heben).
+     * Optionale Callbacks, die beim Start und Abschluss einer Äußerung feuern
+     * (wird vom Live-Redemodus genutzt für synchrone Textanzeige & Mikrophon-Steuerung).
      */
+    var onUtteranceStart: ((String?) -> Unit)? = null
     var onUtteranceDone: ((String?) -> Unit)? = null
 
     init {
@@ -43,6 +45,7 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
                 setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         TtsPlayer.updateSpeakingState(true, utteranceId)
+                        onUtteranceStart?.invoke(utteranceId)
                     }
 
                     override fun onDone(utteranceId: String?) {
@@ -105,7 +108,8 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
             }
             // Satzweise Warteschlange (Live-Redemodus) abspielen, die vor dem Init anfiel.
             while (pendingSentenceQueue.isNotEmpty()) {
-                speakQueued(pendingSentenceQueue.removeFirst(), "JarvizSentenceQueue")
+                val (queuedText, queuedVolume) = pendingSentenceQueue.removeFirst()
+                speakQueued(queuedText, "JarvizSentenceQueue", queuedVolume)
             }
         } else {
             Log.e("TtsManager", "TTS initialization failed with status: $status")
@@ -173,11 +177,11 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
      * Grundlage für das satzweise Vorlesen während des Streamings (Live-Redemodus).
      * Solange TTS nicht initialisiert ist, landen die Sätze in [pendingSentenceQueue].
      */
-    fun speakQueued(text: String, utteranceId: String) {
+    fun speakQueued(text: String, utteranceId: String, volume: Float = 1.0f) {
         if (text.isBlank()) return
         val ttsInstance = tts
         if (!isInitialized || ttsInstance == null) {
-            pendingSentenceQueue.addLast(text)
+            pendingSentenceQueue.addLast(text to volume)
             return
         }
         try {
@@ -191,8 +195,15 @@ class TtsManager(private val context: Context) : TextToSpeech.OnInitListener {
                 }
             }
         } catch (_: Exception) {}
+        val params = if (volume < 0.99f) {
+            Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume.coerceIn(0.1f, 1.0f))
+            }
+        } else {
+            null
+        }
         TtsPlayer.updateSpeakingState(true, utteranceId)
-        ttsInstance.speak(text, TextToSpeech.QUEUE_ADD, null, utteranceId)
+        ttsInstance.speak(text, TextToSpeech.QUEUE_ADD, params, utteranceId)
     }
 
     fun stop() {
@@ -250,20 +261,35 @@ object TtsPlayer {
      * Reiht einen Satz in die Sprech-Warteschlange ein (QUEUE_ADD) — Grundlage des
      * satzweisen Vorlesens, während die KI noch schreibt (Live-Redemodus).
      */
-    fun speakSentence(context: Context, sentence: String, utteranceId: String) {
+    fun speakSentence(
+        context: Context,
+        sentence: String,
+        utteranceId: String,
+        volume: Float = 1.0f
+    ) {
         if (sentence.isBlank()) return
         if (ttsManager == null) {
             ttsManager = TtsManager(context.applicationContext)
         }
-        ttsManager?.speakQueued(sentence, utteranceId)
+        ttsManager?.speakQueued(sentence, utteranceId, volume)
+    }
+
+    /** Setzt die Callbacks für den Start und Abschluss von Sprachausgabe-Äußerungen. */
+    fun setUtteranceListeners(
+        context: Context,
+        onStart: ((String?) -> Unit)?,
+        onDone: ((String?) -> Unit)?
+    ) {
+        if (ttsManager == null) {
+            ttsManager = TtsManager(context.applicationContext)
+        }
+        ttsManager?.onUtteranceStart = onStart
+        ttsManager?.onUtteranceDone = onDone
     }
 
     /** Setzt (oder entfernt, listener=null) das Callback für abgeschlossene Äußerungen. */
     fun setUtteranceDoneListener(context: Context, listener: ((String?) -> Unit)?) {
-        if (ttsManager == null) {
-            ttsManager = TtsManager(context.applicationContext)
-        }
-        ttsManager?.onUtteranceDone = listener
+        setUtteranceListeners(context, null, listener)
     }
 
     fun stop() {

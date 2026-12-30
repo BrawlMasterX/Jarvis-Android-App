@@ -28,6 +28,7 @@ object AppSettings {
     private const val KEY_LIVE_STT_LANGUAGE = "live_stt_language"
     private const val KEY_LIVE_STT_LANGUAGE_TAG = "live_stt_language_tag"
     private const val KEY_LIVE_PREFER_OFFLINE = "live_prefer_offline"
+    private const val KEY_LIVE_BARGE_IN = "live_barge_in"
 
     fun getTitleAutoMode(context: Context): TitleAutoMode {
         val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -136,6 +137,23 @@ object AppSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_LIVE_PREFER_OFFLINE, preferOffline)
+            .apply()
+    }
+
+    /**
+     * Barge-In im Live-Redemodus: Jedes vom Nutzer erkannte Wort unterbricht die
+     * laufende KI-Antwort (Standard: aus — dann bleibt das Mikrofon während der
+     * Antwort stumm wie gewohnt).
+     */
+    fun getBargeInEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LIVE_BARGE_IN, false)
+    }
+
+    fun setBargeInEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LIVE_BARGE_IN, enabled)
             .apply()
     }
 
