@@ -12,6 +12,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,6 +31,29 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.jarviz.ui.theme.JarvizTheme
 import dagger.hilt.android.AndroidEntryPoint
+
+// Icon-Mapping für die Einträge basierend auf dem ursprünglichen SettingsActivity-Design.
+private val ENTRY_ICONS = mapOf(
+    "Modelle" to Icons.Default.Memory,
+    "Chat-Titel & Automatisierung" to Icons.Default.AutoAwesome,
+    "Audio-Transkription (Vosk)" to Icons.Default.GraphicEq,
+    "Text-to-Speech (Sprachausgabe)" to Icons.Default.VolumeUp,
+    "Live (Redemodus)" to Icons.Default.Mic,
+    "Tools" to Icons.Default.Security,
+    "Chat-Speicher & Bereinigung" to Icons.Default.CleaningServices
+)
+
+// Die "großen Einstellungen", die immer angezeigt werden (unabhängig von Suche).
+// Entspricht den ursprünglichen 7 Navigationseinträgen vor der Suche-Änderung.
+private val GROSS_EINSTELLUNGEN = listOf(
+    "Modelle",
+    "Chat-Titel & Automatisierung",
+    "Audio-Transkription (Vosk)",
+    "Text-to-Speech (Sprachausgabe)",
+    "Live (Redemodus)",
+    "Tools",
+    "Chat-Speicher & Bereinigung"
+)
 
 @AndroidEntryPoint
 class SettingsActivity : ComponentActivity() {
@@ -43,9 +73,18 @@ class SettingsActivity : ComponentActivity() {
 /**
  * Das Einstellungsmenü mit globaler Suche über alle Einstellungs-Screens hinweg.
  *
- * Die Suche durchsucht Titel, Untertitel, Kategorie und zusätzliche Stichwörter
- * (z. B. "Barge-In", "Stufe 1", "Sprachdaten") aller Einträge. Beim Klick auf
- * ein Suchergebnis wird direkt die zuständige Ziel-Activity gestartet.
+ * Ohne Suchbegriff werden nur die 7 "großen Einstellungen" angezeigt (Icons mit Titel/Untertitel),
+ * gruppiert nach Kategorie. Alle sekundäre Unter-Einträge (wie Sicherheit-Stufen, Tasker-Tools etc.)
+ * werden ausgeblendet.
+ *
+ * Bei Eingabe einer Suchkriterium werden nur die 7 großen Einstellungen durchsucht
+ * (Titel, Untertitel, Kategorie). Übereinstimmende Einträge werden als klickbare Cards
+ * mit Icon und Pfeil angezeigt. Sub-entries werden bei Suche nicht angezeigt.
+ *
+ * Beim leeren Suchfeld: Alle 7 großen Einstellungen werden kategorisiert angezeigt.
+ * Bei Suche: Nur passende große Einstellungen werden als Cards mit Icon und Pfeil angezeigt.
+ *
+ * Klick auf einen Eintrag startet die jeweilige Ziel-Activity.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,17 +98,37 @@ fun SettingsScreen(
     val errorColor = MaterialTheme.colorScheme.error
 
     val allEntries = SettingsSearchIndex.allEntries(context, onSurfaceVariant, errorColor)
-    val filteredEntries = allEntries.filter { entry ->
-        searchQuery.isBlank() ||
-            entry.title.contains(searchQuery, ignoreCase = true) ||
-            entry.subtitle.contains(searchQuery, ignoreCase = true) ||
-            entry.searchableText.contains(searchQuery, ignoreCase = true) ||
-            entry.category.contains(searchQuery, ignoreCase = true)
+
+    // Bestimme die "großen Einstellungen" basierend auf Titel
+    val grossEinstellungen = allEntries.filter { entry ->
+        GROSS_EINSTELLUNGEN.any { it == entry.title }
     }
 
-    // Einträge nach Kategorie gruppiert
-    val groupedEntries = filteredEntries.groupBy { it.category }
-    val sortedCategories = groupedEntries.keys.sorted()
+    // Bei Suche: alle Einträge, die Titel, Untertitel oder Suchtext treffen
+    val searchHits = allEntries.filter { entry ->
+        entry.title.contains(searchQuery, ignoreCase = true) ||
+                entry.subtitle.contains(searchQuery, ignoreCase = true) ||
+                entry.searchableText.contains(searchQuery, ignoreCase = true) ||
+                entry.category.contains(searchQuery, ignoreCase = true)
+    }
+
+    // Wenn gesucht wird: durchsuche ALLE Einträge (einschließlich Unter-Einträge wie
+    // "Barge-In" unter Live-Redemodus). Zeige alle Treffer.
+    // Ohne Suche: zeige nur die 7 großen Einstellungen.
+    val displayedEntries = if (searchQuery.isNotEmpty()) {
+        // Durchsuche ALLE Einträge
+        allEntries.filter { entry ->
+            entry.title.contains(searchQuery, ignoreCase = true) ||
+                    entry.subtitle.contains(searchQuery, ignoreCase = true) ||
+                    entry.searchableText.contains(searchQuery, ignoreCase = true) ||
+                    entry.category.contains(searchQuery, ignoreCase = true)
+        }
+    } else grossEinstellungen
+
+    // Hilfsfunktion, um das Icon zu einem Eintrag zu erhalten
+    fun getIconForEntry(title: String): androidx.compose.ui.graphics.vector.ImageVector? {
+        return ENTRY_ICONS[title] ?: null
+    }
 
     Scaffold(
         topBar = {
@@ -111,7 +170,7 @@ fun SettingsScreen(
                 )
             }
 
-            if (searchQuery.isNotEmpty() && filteredEntries.isEmpty()) {
+            if (searchQuery.isNotEmpty() && displayedEntries.isEmpty()) {
                 item {
                     Text(
                         text = "Keine Einstellungen gefunden",
@@ -123,11 +182,15 @@ fun SettingsScreen(
                     )
                 }
             } else {
-                // Kategorien-Trenner nur anzeigen, wenn nicht gesucht wird
+                // Zeige Kategorien nur an, wenn nicht gesucht wird
                 // (bei Suche zeigen wir alle Treffer flach, damit der Kontext sichtbar bleibt)
                 if (searchQuery.isBlank()) {
+                    // Gruppiere nur die großen Einstellungen nach Kategorie
+                    val groupedGross = displayedEntries.groupBy { it.category }
+                    val sortedCategories = groupedGross.keys.sorted()
+
                     sortedCategories.forEach { category ->
-                        val entries = groupedEntries[category] ?: emptyList()
+                        val entries = groupedGross[category] ?: emptyList()
                         item {
                             Text(
                                 text = category,
@@ -139,7 +202,7 @@ fun SettingsScreen(
                         entries.forEach { entry ->
                             item {
                                 SettingsNavigationEntry(
-                                    icon = null,
+                                    icon = getIconForEntry(entry.title),
                                     title = entry.title,
                                     subtitle = entry.subtitle,
                                     onClick = {
@@ -152,40 +215,20 @@ fun SettingsScreen(
                         }
                     }
                 } else {
-                    // Bei Suche: alle Treffer flach mit Kategorie als Untertitel-Zusatz
-                    filteredEntries.forEach { entry ->
+                    // Bei Suche: zeige nur die großen Einstellungen als Cards mit Icon
+                    // (sub-entries werden bei Suche ausgeblendet)
+                    displayedEntries.forEach { entry ->
                         item {
-                            ElevatedCard(
+                            SettingsNavigationEntry(
+                                icon = getIconForEntry(entry.title),
+                                title = entry.title,
+                                subtitle = entry.subtitle,
                                 onClick = {
                                     val intent = Intent(context, entry.targetClass)
                                     context.startActivity(intent)
                                 },
-                                shape = RoundedCornerShape(24.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            entry.title,
-                                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
-                                        )
-                                        Text(
-                                            text = "${entry.subtitle}  ·  ${entry.category}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+                                tint = entry.tint
+                            )
                         }
                     }
                 }
