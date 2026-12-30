@@ -7,21 +7,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -36,28 +33,7 @@ class SettingsActivity : ComponentActivity() {
         setContent {
             JarvizTheme {
                 SettingsScreen(
-                    onBack = { finish() },
-                    onModelsClick = {
-                        startActivity(Intent(this, ModelLibraryActivity::class.java))
-                    },
-                    onTitleSettingsClick = {
-                        startActivity(Intent(this, TitleSettingsActivity::class.java))
-                    },
-                    onVoskModelsClick = {
-                        startActivity(Intent(this, VoskSettingsActivity::class.java))
-                    },
-                    onTtsSettingsClick = {
-                        startActivity(Intent(this, TtsSettingsActivity::class.java))
-                    },
-                    onLiveSettingsClick = {
-                        startActivity(Intent(this, LiveSettingsActivity::class.java))
-                    },
-                    onToolSettingsClick = {
-                        startActivity(Intent(this, ToolSettingsActivity::class.java))
-                    },
-                    onCleanupClick = {
-                        startActivity(Intent(this, ChatCleanupActivity::class.java))
-                    }
+                    onBack = { finish() }
                 )
             }
         }
@@ -65,21 +41,36 @@ class SettingsActivity : ComponentActivity() {
 }
 
 /**
- * Das Einstellungsmenü: besteht ausschließlich aus Navigationseinträgen,
- * die jeweils in die passende Ziel-Activity navigieren.
+ * Das Einstellungsmenü mit globaler Suche über alle Einstellungs-Screens hinweg.
+ *
+ * Die Suche durchsucht Titel, Untertitel, Kategorie und zusätzliche Stichwörter
+ * (z. B. "Barge-In", "Stufe 1", "Sprachdaten") aller Einträge. Beim Klick auf
+ * ein Suchergebnis wird direkt die zuständige Ziel-Activity gestartet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    onBack: () -> Unit = {},
-    onModelsClick: () -> Unit = {},
-    onTitleSettingsClick: () -> Unit = {},
-    onVoskModelsClick: () -> Unit = {},
-    onTtsSettingsClick: () -> Unit = {},
-    onLiveSettingsClick: () -> Unit = {},
-    onToolSettingsClick: () -> Unit = {},
-    onCleanupClick: () -> Unit = {}
+    onBack: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    var searchQuery by remember { mutableStateOf("") }
+
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val errorColor = MaterialTheme.colorScheme.error
+
+    val allEntries = SettingsSearchIndex.allEntries(context, onSurfaceVariant, errorColor)
+    val filteredEntries = allEntries.filter { entry ->
+        searchQuery.isBlank() ||
+            entry.title.contains(searchQuery, ignoreCase = true) ||
+            entry.subtitle.contains(searchQuery, ignoreCase = true) ||
+            entry.searchableText.contains(searchQuery, ignoreCase = true) ||
+            entry.category.contains(searchQuery, ignoreCase = true)
+    }
+
+    // Einträge nach Kategorie gruppiert
+    val groupedEntries = filteredEntries.groupBy { it.category }
+    val sortedCategories = groupedEntries.keys.sorted()
+
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -110,77 +101,94 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // --- Globale Einstellungs-Suche ---
             item {
-                Text(
-                    text = "Allgemein",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Einstellungen suchen") },
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
-            item {
-                SettingsNavigationEntry(
-                    icon = Icons.Default.Memory,
-                    title = "Modelle",
-                    subtitle = "Verwalten Sie Ihre geladenen KI-Modelle",
-                    onClick = onModelsClick
-                )
-            }
-
-            item {
-                SettingsNavigationEntry(
-                    icon = Icons.Default.AutoAwesome,
-                    title = "Chat-Titel & Automatisierung",
-                    subtitle = "Modus für KI-Titelgenerierung verwalten",
-                    onClick = onTitleSettingsClick
-                )
-            }
-
-            item {
-                SettingsNavigationEntry(
-                    icon = Icons.Default.GraphicEq,
-                    title = "Audio-Transkription (Vosk)",
-                    subtitle = "Sprachmodelle für die Offline-Spracherkennung verwalten",
-                    onClick = onVoskModelsClick
-                )
-            }
-
-            item {
-                SettingsNavigationEntry(
-                    icon = Icons.Default.VolumeUp,
-                    title = "Text-to-Speech (Sprachausgabe)",
-                    subtitle = "System-TTS, Sprachen und Offline-Backup verwalten",
-                    onClick = onTtsSettingsClick
-                )
-            }
-
-            item {
-                SettingsNavigationEntry(
-                    icon = Icons.Default.Mic,
-                    title = "Live (Redemodus)",
-                    subtitle = "Spracherkennung für den Live-Sprachdialog: Sprache, Offline-Modus & Test",
-                    onClick = onLiveSettingsClick
-                )
-            }
-
-            item {
-                SettingsNavigationEntry(
-                    icon = Icons.Default.Security,
-                    title = "Tools",
-                    subtitle = "Sicherheit & Tasker-Tools verwalten",
-                    onClick = onToolSettingsClick
-                )
-            }
-
-            item {
-                SettingsNavigationEntry(
-                    icon = Icons.Default.CleaningServices,
-                    title = "Chat-Speicher & Bereinigung",
-                    subtitle = "Alte Chats bereinigen, Speicher verwalten",
-                    tint = MaterialTheme.colorScheme.error,
-                    onClick = onCleanupClick
-                )
+            if (searchQuery.isNotEmpty() && filteredEntries.isEmpty()) {
+                item {
+                    Text(
+                        text = "Keine Einstellungen gefunden",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp)
+                    )
+                }
+            } else {
+                // Kategorien-Trenner nur anzeigen, wenn nicht gesucht wird
+                // (bei Suche zeigen wir alle Treffer flach, damit der Kontext sichtbar bleibt)
+                if (searchQuery.isBlank()) {
+                    sortedCategories.forEach { category ->
+                        val entries = groupedEntries[category] ?: emptyList()
+                        item {
+                            Text(
+                                text = category,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 4.dp, bottom = 4.dp, top = 8.dp)
+                            )
+                        }
+                        entries.forEach { entry ->
+                            item {
+                                SettingsNavigationEntry(
+                                    icon = null,
+                                    title = entry.title,
+                                    subtitle = entry.subtitle,
+                                    onClick = {
+                                        val intent = Intent(context, entry.targetClass)
+                                        context.startActivity(intent)
+                                    },
+                                    tint = entry.tint
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // Bei Suche: alle Treffer flach mit Kategorie als Untertitel-Zusatz
+                    filteredEntries.forEach { entry ->
+                        item {
+                            ElevatedCard(
+                                onClick = {
+                                    val intent = Intent(context, entry.targetClass)
+                                    context.startActivity(intent)
+                                },
+                                shape = RoundedCornerShape(24.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            entry.title,
+                                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                                        )
+                                        Text(
+                                            text = "${entry.subtitle}  ·  ${entry.category}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -188,13 +196,13 @@ fun SettingsScreen(
 
 /**
  * Einheitlicher, klickbarer Navigationseintrag im Einstellungsmenü:
- * Icon + Titel/Untertitel + Chevron nach rechts.
+ * Icon (optional) + Titel/Untertitel + Chevron nach rechts.
  * (internal, damit die Tool-Untermenü-Screens SecuritySettingsActivity und
  * TaskerSettingsActivity denselben Kartenstil verwenden.)
  */
 @Composable
 internal fun SettingsNavigationEntry(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
@@ -210,13 +218,15 @@ internal fun SettingsNavigationEntry(
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(28.dp)
-            )
-            Spacer(modifier = Modifier.width(16.dp))
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     title,

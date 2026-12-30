@@ -137,18 +137,50 @@ fun ChatDrawerContent(
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             Spacer(modifier = Modifier.height(8.dp))
 
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val rawFolders = sessions.mapNotNull { it.folder }.distinct()
+            // --- Chat-Suche im Drawer ---
+            var searchQuery by remember { mutableStateOf("") }
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                label = { Text("Chats suchen") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp)
+            )
+
+            val filteredSessions = sessions.filter { session ->
+                if (searchQuery.isBlank()) {
+                    true
+                } else {
+                    session.title.contains(searchQuery, ignoreCase = true)
+                        || session.messages.any { it.text.contains(searchQuery, ignoreCase = true) }
+                }
+            }
+
+            if (searchQuery.isNotEmpty() && filteredSessions.isEmpty()) {
+                Text(
+                    text = "Keine Chats gefunden",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp)
+                        .align(Alignment.CenterHorizontally)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val rawFolders = filteredSessions.mapNotNull { it.folder }.distinct()
                 val folders = mutableListOf<String>()
                 folders.add("Favoriten")
                 rawFolders.filter { it != "Favoriten" }.sorted().forEach { folders.add(it) }
 
                 // Folders Section (Collapsible with Arrow, Long-click for settings)
                 folders.forEach { folderName ->
-                    val folderSessions = sessions.filter { it.folder == folderName }
+                    val folderSessions = filteredSessions.filter { it.folder == folderName }
                     val isFavoriten = folderName == "Favoriten"
                     if (isFavoriten || folderSessions.isNotEmpty()) {
                         val isExpanded = expandedFolders.contains(folderName)
@@ -221,7 +253,7 @@ fun ChatDrawerContent(
                 }
 
                 // Unassigned Section
-                val unassignedSessions = sessions.filter { it.folder == null }
+                val unassignedSessions = filteredSessions.filter { it.folder == null }
                 if (unassignedSessions.isNotEmpty()) {
                     item {
                         if (folders.isNotEmpty()) {
@@ -253,7 +285,8 @@ fun ChatDrawerContent(
                         )
                     }
                 }
-            }
+                } // LazyColumn Lambda schließen
+            } // else-Block der Suche schließen
 
             HorizontalDivider()
 
