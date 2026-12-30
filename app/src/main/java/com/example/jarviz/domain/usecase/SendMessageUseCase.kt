@@ -600,13 +600,19 @@ class SendMessageUseCase @Inject constructor(
         )
         val workingContext = buildWorkingContext(currentSession, "$basePersona$toolInstructions")
 
-        // Versteckte Fortsetzungs-Anweisung als letzte (Nutzer-)Rolle
+        // Versteckte Fortsetzungs-Anweisung als letzte (Nutzer-)Rolle.
+        // Der Prompt muss unmissverständlich klarstellen: Nur den FEHLENDEN Rest ausgeben,
+        // niemals bereits vorhandenen Text wiederholen (sonst entsteht bei wiederholtem
+        // "Fortsetzen" eine Duplikation).
         val tail = baseText.takeLast(500)
         workingContext.add(
             ChatMessage(
-                text = "DEINE LETZTE ANTWORT WURDE UNTERBROCHEN. Setze sie exakt nahtlos fort: " +
-                    "Wiederhole KEINEN bereits vorhandenen Text, beginne direkt an der Stelle, " +
-                    "an der die Antwort aufgehört hat, und beende sie sinnvoll. " +
+                text = "DEINE LETZTE ANTWORT WURDE UNTERBROCHEN.\n" +
+                    "WICHTIGE REGELN FÜR DIE FORTSETZUNG:\n" +
+                    "1. Gib AUSSCHLIESSLICH den noch fehlenden Rest der Antwort aus.\n" +
+                    "2. Wiederhole auf keinen Fall Text, der bereits in der Antwort steht (keine letzten Wörter, keine Sätze noch einmal).\n" +
+                    "3. Beginne exakt an der Stelle, an der die Antwort aufgehört hat – nahtlos, ohne Lücke, aber ohne Wiederholung.\n" +
+                    "4. Beende die Antwort sinnvoll und vollständig.\n" +
                     "Die Antwort endete zuletzt mit: \"…$tail\"",
                 isUser = true,
                 senderName = "System"
@@ -637,7 +643,11 @@ class SendMessageUseCase @Inject constructor(
                     split.thinking.ifBlank { null }
                 ).distinct().joinToString("\n\n").ifBlank { null }
 
-                val joinedText = "$baseText$cleanContinuation"
+                // Separator zwischen bestehendem Text und neuer Fortsetzung, damit kein
+                // Zeilenumbruch fehlt. Überlappung (Modell wiederholt bereits vorhandenen
+                // Text bei wiederholtem "Fortsetzen") wird entfernt, damit sich nichts doppelt anfügt.
+                val cleanTail = stripContinuationOverlap(baseText, cleanContinuation)
+                val joinedText = if (cleanTail.isNotBlank()) "$baseText\n$cleanTail" else baseText
                 synchronized(currentSession.messages) {
                     val idx = currentSession.messages.indexOfFirst { it.id == aiMessageId }
                     if (idx != -1) {
@@ -668,7 +678,8 @@ class SendMessageUseCase @Inject constructor(
                 ToolCallParser.splitThinking(accumulatedText).answer,
                 isStreaming = false
             )
-            val finalJoinedText = "$baseText$finalContinuation"
+            val finalTail = stripContinuationOverlap(baseText, finalContinuation)
+            val finalJoinedText = if (finalTail.isNotBlank()) "$baseText\n$finalTail" else baseText
             synchronized(currentSession.messages) {
                 val idx = currentSession.messages.indexOfFirst { it.id == aiMessageId }
                 if (idx != -1) {
@@ -1094,6 +1105,30 @@ class SendMessageUseCase @Inject constructor(
         if (currentTag !in appliedStateTags) {
             appliedStateTags.add(currentTag)
         }
+    }
+
+    /**
+     * Entfernt eine sich wiederholende Überlappung am Anfang von [continuation]:
+     * Falls [continuation] mit Text beginnt, der bereits am Ende von [baseText] steht
+     * (z. B. weil das Modell bei wiederholtem "Fortsetzen" das letzte Satzende noch einmal
+     * ausgibt), wird dieser überlappende Prefix entfernt, sodass sich Text nicht doppelt anfügt.
+     * Sucht nur bis zu [MAX_OVERLAP_LEN] Zeichen, um die Performance zu begrenzen.
+     */
+    private fun stripContinuationOverlap(baseText: String, continuation: String): String {
+        if (continuation.isBlank() || baseText.isBlank()) return continuation
+        val maxLen = minOf(baseText.length, continuation.length, MAX_OVERLAP_LEN)
+        var overlap = 0
+        for (len in 1..maxLen) {
+            if (baseText.endsWith(continuation.substring(0, len))) {
+                overlap = len
+            }
+        }
+        return continuation.substring(overlap)
+    }
+
+    private companion object {
+        /** Maximale Überlappungslänge, die geprüft wird (ausreichend für ein bis zwei wiederholte Sätze). */
+        const val MAX_OVERLAP_LEN = 300
     }
 
     private fun sanitizeTitle(raw: String): String {
